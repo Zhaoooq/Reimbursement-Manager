@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHeaderView,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLayout,
     QListWidget,
@@ -51,14 +52,20 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QScrollArea,
     QSizePolicy,
+    QSpinBox,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 from sqlalchemy.exc import SQLAlchemyError
 
-from reimbursement_manager.database.models import Attachment, Item, MaterialType
+from reimbursement_manager.database.models import Attachment, Item, MaterialType, Template
+from reimbursement_manager.database.seed import WAREHOUSE_RECEIPT
 from reimbursement_manager.domain import ReimbursementStatus, display_status
+from reimbursement_manager.domain.enums import WarehouseReceiptChoice
+from reimbursement_manager.domain.pricing import (
+    MAX_SQLITE_INTEGER, WAREHOUSE_RECEIPT_REMINDER_CENTS, calculate_total_cents,
+)
 from reimbursement_manager.services.backup_service import BackupService
 from reimbursement_manager.services.restore_service import (
     DatabaseReplacementError,
@@ -702,13 +709,40 @@ class NewBatchDialog(QDialog):
 class NewItemDialog(QDialog):
     """Collect one Item for the batch currently open in the detail page."""
 
-    def __init__(self, batch_name: str, templates: list[object], parent: QWidget | None = None) -> None:
+    def __init__(
+        self, batch_name: str, templates: list[Template], parent: QWidget | None = None,
+        *, item: Item | None = None,
+    ) -> None:
         super().__init__(parent)
-        layout = _configure_dialog(self, "新增物品", minimum_width=560)
+        self._item = item
+        layout = _configure_dialog(self, "编辑物品" if item is not None else "新增物品", minimum_width=560)
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("例如：树莓派 Zero 2 W")
-        self.amount_input = QLineEdit()
-        self.amount_input.setPlaceholderText("例如：23.45（留空为 0.00）")
+        self.unit_price_input = QLineEdit()
+        self.unit_price_input.setPlaceholderText("例如：23.45（留空为 0.00）")
+        self.quantity_input = QSpinBox()
+        self.quantity_input.setRange(1, 2_147_483_647)
+        price_row = QWidget()
+        price_layout = QHBoxLayout(price_row)
+        price_layout.setContentsMargins(0, 0, 0, 0)
+        price_layout.addWidget(self.unit_price_input, 1)
+        quantity_label = QLabel("数量")
+        quantity_label.setBuddy(self.quantity_input)
+        price_layout.addWidget(quantity_label)
+        price_layout.addWidget(self.quantity_input)
+        self.total_amount_display = QLineEdit("0.00")
+        self.total_amount_display.setReadOnly(True)
+        self.total_amount_display.setObjectName("readOnlyField")
+        total_row = QWidget()
+        total_layout = QHBoxLayout(total_row)
+        total_layout.setContentsMargins(0, 0, 0, 0)
+        total_layout.addWidget(self.total_amount_display, 1)
+        self.receipt_hint = QLabel("单价超过 200 元，请确认是否需要入库单。")
+        self.receipt_hint.setWordWrap(True)
+        self.receipt_hint.hide()
+        total_layout.addWidget(self.receipt_hint)
+        self.unit_price_input.textChanged.connect(self._refresh_total)
+        self.quantity_input.valueChanged.connect(self._refresh_total)
         self.purchase_date_input = QLineEdit()
         self.purchase_date_input.setPlaceholderText("YYYY-MM-DD（可选）")
         self.platform_input = QLineEdit()
@@ -718,8 +752,33 @@ class NewItemDialog(QDialog):
         self.order_number_input = QLineEdit()
         self.order_number_input.setPlaceholderText("可选")
         self.template_input = QComboBox()
+        self.template_input.setAccessibleName("模板")
+        template_row = QWidget()
+        template_layout = QHBoxLayout(template_row)
+        template_layout.setContentsMargins(0, 0, 0, 0)
+        template_layout.addWidget(self.template_input, 1)
+        self.receipt_input = QComboBox()
+        self.receipt_input.setAccessibleName("入库单")
+        self.receipt_input.addItem("跟随模板", WarehouseReceiptChoice.FOLLOW_TEMPLATE.value)
+        self.receipt_input.addItem("需要提交", WarehouseReceiptChoice.REQUIRED.value)
+        self.receipt_input.addItem("无需提交", WarehouseReceiptChoice.EXCLUDED.value)
+        receipt_label = QLabel("入库单")
+        receipt_label.setBuddy(self.receipt_input)
+        template_layout.addWidget(receipt_label)
+        template_layout.addWidget(self.receipt_input)
+        self._receipt_defaults: dict[int, str] = {}
+        if item is not None and item.template_id is None:
+            self.template_input.addItem("保留现有材料清单", None)
         for template in templates:
             self.template_input.addItem(template.name, template.id)
+            default = "无需提交"
+            for material in template.materials:
+                if material.material_type.code == WAREHOUSE_RECEIPT.code:
+                    default = "必需" if material.required else "可选"
+                    break
+            self._receipt_defaults[template.id] = f"跟随模板（{default}）"
+        self.template_input.currentIndexChanged.connect(self._refresh_receipt_default)
+        self._refresh_receipt_default()
         self.batch_input = QLineEdit(batch_name)
         self.batch_input.setReadOnly(True)
         self.batch_input.setObjectName("readOnlyField")
@@ -734,7 +793,8 @@ class NewItemDialog(QDialog):
             "基本信息",
             (
                 ("物品名称 *", self.name_input),
-                ("金额", self.amount_input),
+                ("单价（元）", price_row),
+                ("总金额（元）", total_row),
                 ("购买日期", self.purchase_date_input),
             ),
         )
@@ -751,7 +811,7 @@ class NewItemDialog(QDialog):
             layout,
             "归档设置",
             (
-                ("模板 *", self.template_input),
+                ("模板" if item is not None else "模板 *", template_row),
                 ("批次", self.batch_input),
                 ("备注", self.notes_input),
             ),
@@ -760,16 +820,31 @@ class NewItemDialog(QDialog):
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Save
         )
-        _configure_dialog_buttons(self.buttons, save_text="创建物品")
+        _configure_dialog_buttons(self.buttons, save_text="保存修改" if item is not None else "创建物品")
         self.buttons.rejected.connect(self.reject)
         self.buttons.accepted.connect(self._accept_if_valid)
         _add_dialog_buttons(self, self.buttons)
+        if item is not None:
+            self.name_input.setText(item.name)
+            self.quantity_input.setValue(item.quantity)
+            if item.unit_price_cents is not None:
+                self.unit_price_input.setText(f"{item.unit_price_cents // 100}.{item.unit_price_cents % 100:02d}")
+            else:
+                self.unit_price_input.setPlaceholderText("单价未记录")
+            self.purchase_date_input.setText(item.purchase_date.isoformat() if item.purchase_date else "")
+            self.platform_input.setText(item.platform or "")
+            self.merchant_input.setText(item.merchant or "")
+            self.order_number_input.setText(item.order_number or "")
+            self.notes_input.setPlainText(item.notes or "")
+            self.template_input.setCurrentIndex(self.template_input.findData(item.template_id))
+            self.receipt_input.setCurrentIndex(self.receipt_input.findData(item.warehouse_receipt_choice.value))
+            self._refresh_total()
 
     @staticmethod
     def _build_field_group(
         layout: QVBoxLayout, title: str, fields: tuple[tuple[str, QWidget], ...]
     ) -> QFormLayout:
-        """Add one titled field group so a nine-field form stays scannable."""
+        """Add one titled group of related fields."""
         group_title = QLabel(title)
         group_title.setObjectName("dialogFieldGroupTitle")
         layout.addWidget(group_title)
@@ -793,27 +868,59 @@ class NewItemDialog(QDialog):
             self.purchase_date()
             if not self.name_input.text().strip():
                 raise ValueError("物品名称不能为空。")
-            if not isinstance(self.template_input.currentData(), int):
+            if self.template_input.currentData() is None and (
+                self._item is None or self._item.template_id is not None
+            ):
                 raise ValueError("请选择模板。")
         except ValueError as error:
-            QMessageBox.warning(self, "无法创建物品", str(error))
+            QMessageBox.warning(self, "无法保存物品", str(error))
             return
         self.accept()
 
-    def total_amount_cents(self) -> int:
-        text = self.amount_input.text().strip()
+    def unit_price_cents(self) -> int:
+        text = self.unit_price_input.text().strip()
         if not text:
             return 0
         try:
             amount = Decimal(text)
         except InvalidOperation as error:
-            raise ValueError("金额必须是有效的十进制数。") from error
+            raise ValueError("单价必须是有效的十进制数。") from error
         if not amount.is_finite() or amount < 0:
-            raise ValueError("金额必须大于或等于 0。")
-        cents = amount * 100
-        if cents != cents.to_integral_value():
-            raise ValueError("金额最多保留两位小数。")
-        return int(cents)
+            raise ValueError("单价必须大于或等于 0。")
+        if amount > MAX_SQLITE_INTEGER:
+            raise ValueError("单价超出可保存范围。")
+        if amount.as_tuple().exponent < -2:
+            raise ValueError("单价最多保留两位小数。")
+        return int(amount * 100)
+
+    def total_amount_cents(self) -> int:
+        if self.uses_legacy_total():
+            if self.quantity_input.value() != self._item.quantity:
+                raise ValueError("请填写单价后再修改数量。")
+            return self._item.total_amount_cents
+        return calculate_total_cents(self.unit_price_cents(), self.quantity_input.value())
+
+    def uses_legacy_total(self) -> bool:
+        return (self._item is not None and self._item.unit_price_cents is None
+                and not self.unit_price_input.text().strip())
+
+    def _refresh_total(self) -> None:
+        try:
+            price = self.unit_price_cents()
+            total = self.total_amount_cents()
+        except ValueError:
+            self.total_amount_display.clear()
+            self.receipt_hint.hide()
+            return
+        self.total_amount_display.setText(f"{total // 100}.{total % 100:02d}")
+        self.receipt_hint.setVisible(price > WAREHOUSE_RECEIPT_REMINDER_CENTS)
+
+    def _refresh_receipt_default(self) -> None:
+        label = self._receipt_defaults.get(self.template_input.currentData(), "沿用现有材料清单")
+        self.receipt_input.setItemText(0, label)
+
+    def warehouse_receipt_choice(self) -> WarehouseReceiptChoice:
+        return WarehouseReceiptChoice(self.receipt_input.currentData())
 
     def purchase_date(self) -> date | None:
         text = self.purchase_date_input.text().strip()
@@ -871,7 +978,7 @@ class NewMaterialTypeDialog(QDialog):
 
 
 class TemplateEditorDialog(QDialog):
-    """Edit the collection-material snapshot used for future Items."""
+    """Edit a template and synchronize its items in a single save."""
 
     def __init__(
         self,
@@ -897,8 +1004,7 @@ class TemplateEditorDialog(QDialog):
         material_title.setObjectName("dialogSectionTitle")
         layout.addWidget(material_title)
         material_hint = QLabel(
-            "勾选“加入模板”后，可设置该材料是否必需；"
-            "列表里没有合适的类型时，可新增自定义材料类型。"
+            "保存后，使用此模板的物品会同步更新材料清单。"
         )
         material_hint.setObjectName("dialogHint")
         material_hint.setWordWrap(True)
@@ -994,11 +1100,11 @@ class TemplateEditorDialog(QDialog):
         self._append_material_row(material_type, checked=True)
 
     def _save(self) -> None:
-        selected = [
-            (code, required.isChecked())
+        selected = {
+            code: required.isChecked()
             for code, (included, required) in self.material_inputs.items()
             if included.isChecked()
-        ]
+        }
         if not self.name_input.text().strip():
             QMessageBox.warning(self, "无法保存模板", "模板名称不能为空。")
             return
@@ -1009,34 +1115,16 @@ class TemplateEditorDialog(QDialog):
         try:
             if self._template is None:
                 saved_template = self._template_service.create_template(
-                    self.name_input.text(), self.description_input.toPlainText()
+                    self.name_input.text(), self.description_input.toPlainText(),
+                    materials=selected,
                 )
-                existing_codes: set[str] = set()
             else:
                 saved_template = self._template_service.update_template(
                     self._template.id,
                     name=self.name_input.text(),
                     description=self.description_input.toPlainText(),
+                    materials=selected,
                 )
-                existing_codes = {
-                    value.material_type.code for value in saved_template.materials
-                }
-
-            selected_codes = {code for code, _required in selected}
-            for code in existing_codes - selected_codes:
-                self._template_service.remove_material(saved_template.id, code)
-            for sort_order, (code, required) in enumerate(selected, start=1):
-                if code in existing_codes:
-                    self._template_service.set_material_required(
-                        saved_template.id, code, required=required
-                    )
-                else:
-                    self._template_service.add_material(
-                        saved_template.id,
-                        code,
-                        required=required,
-                        sort_order=sort_order,
-                    )
             self.template_id = saved_template.id
         except (TemplateServiceError, ValueError, SQLAlchemyError) as error:
             logger.exception("Failed to save template")
@@ -1203,6 +1291,10 @@ class MainWindow(QMainWindow):
     def _show_navigation_page(self, page_index: int) -> None:
         if page_index == 0:
             self.refresh_dashboard()
+        elif page_index == ALL_ITEMS_PAGE_INDEX:
+            self.refresh_all_items()
+        elif page_index == BATCH_LIST_PAGE_INDEX:
+            self.refresh_batch_list()
         elif page_index == PENDING_MATERIALS_PAGE_INDEX:
             self.refresh_pending_materials()
         elif page_index == TEMPLATE_MANAGEMENT_PAGE_INDEX:
@@ -1699,6 +1791,8 @@ class MainWindow(QMainWindow):
             return
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.refresh_template_list()
+            self.refresh_all_items()
+            self._refresh_current_batch_detail()
 
     def _build_pending_materials_page(self) -> QWidget:
         page = QWidget()
@@ -2290,6 +2384,19 @@ class MainWindow(QMainWindow):
         page.setObjectName("itemDetailPage")
         page_layout = QVBoxLayout(page)
         page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(0)
+        toolbar = QHBoxLayout()
+        toolbar.setContentsMargins(24, 16, 24, 8)
+        self.back_to_all_items_button = QPushButton("← 所有物品")
+        self.back_to_all_items_button.setObjectName("itemDetailBackButton")
+        self.back_to_all_items_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.back_to_all_items_button.clicked.connect(self._show_item_detail_return_page)
+        toolbar.addWidget(self.back_to_all_items_button)
+        toolbar.addStretch()
+        self.edit_item_button = QPushButton("编辑物品")
+        self.edit_item_button.clicked.connect(self._edit_current_item)
+        toolbar.addWidget(self.edit_item_button)
+        page_layout.addLayout(toolbar)
 
         self.item_detail_scroll_area = QScrollArea()
         self.item_detail_scroll_area.setObjectName("itemDetailScrollArea")
@@ -2301,14 +2408,8 @@ class MainWindow(QMainWindow):
         content.setObjectName("itemDetailContent")
         self.item_detail_scroll_area.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setContentsMargins(24, 8, 24, 24)
         layout.setSpacing(20)
-
-        self.back_to_all_items_button = QPushButton("← 所有物品")
-        self.back_to_all_items_button.setObjectName("itemDetailBackButton")
-        self.back_to_all_items_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.back_to_all_items_button.clicked.connect(self._show_item_detail_return_page)
-        layout.addWidget(self.back_to_all_items_button, 0, Qt.AlignmentFlag.AlignLeft)
 
         headline = QFrame()
         headline.setObjectName("itemDetailHeadline")
@@ -2462,7 +2563,13 @@ class MainWindow(QMainWindow):
 
         materials_title = QLabel("材料")
         materials_title.setObjectName("sectionTitle")
-        layout.addWidget(materials_title)
+        materials_header = QHBoxLayout()
+        materials_header.addWidget(materials_title)
+        materials_header.addStretch()
+        self.item_template_button = QPushButton()
+        self.item_template_button.clicked.connect(self._choose_item_template)
+        materials_header.addWidget(self.item_template_button)
+        layout.addLayout(materials_header)
         self.item_detail_materials = QWidget()
         self.item_detail_materials.setObjectName("itemDetailMaterials")
         self.item_detail_materials_layout = QVBoxLayout(self.item_detail_materials)
@@ -2545,13 +2652,20 @@ class MainWindow(QMainWindow):
             else None
         )
         attachments_by_material: dict[int, list[Attachment]] = {}
+        merged_payments: list[Attachment] = []
         if self._attachment_service is not None:
             for attachment in self._attachment_service.list_attachments(item_id):
+                if attachment.is_derived:
+                    merged_payments.append(attachment)
+                    continue
                 attachments_by_material.setdefault(
                     attachment.material_type_id, []
                 ).append(attachment)
 
         self.item_detail_name_label.setText(item.name)
+        self.edit_item_button.setEnabled(self._template_service is not None)
+        self.item_template_button.setVisible(self._template_service is not None)
+        self.item_template_button.setText("关联模板" if item.template_id is None else "更改模板")
         self.item_detail_amount_label.setText(
             self._format_cents(item.total_amount_cents)
         )
@@ -2575,6 +2689,8 @@ class MainWindow(QMainWindow):
         metadata_parts = [
             value
             for value in (
+                f"单价 {self._format_cents(item.unit_price_cents)} × {item.quantity}"
+                if item.unit_price_cents is not None else f"数量 {item.quantity}",
                 item.platform,
                 item.purchase_date.isoformat() if item.purchase_date else None,
             )
@@ -2670,6 +2786,7 @@ class MainWindow(QMainWindow):
         self._current_item_detail_id = item_id
 
         self._clear_layout(self.item_detail_materials_layout)
+        current_types = {r.material_type_id for r in item.requirements}
         for requirement in item.requirements:
             attachments = attachments_by_material.get(
                 requirement.material_type_id, []
@@ -2688,10 +2805,66 @@ class MainWindow(QMainWindow):
                     is_missing=is_missing,
                 )
             )
+        previous_uploads = [
+            attachment
+            for type_id, attachments in attachments_by_material.items()
+            if type_id not in current_types
+            for attachment in attachments
+        ]
+        if previous_uploads:
+            title = QLabel("已移出材料清单的附件")
+            title.setObjectName("materialSectionTitle")
+            self.item_detail_materials_layout.addWidget(title)
+            self.item_detail_materials_layout.addWidget(self._build_attachment_grid(previous_uploads))
         self.item_detail_materials_layout.addStretch()
 
-        self._populate_merged_payment_section(item_id, attachments_by_material, item)
+        self._populate_merged_payment_section(item_id, attachments_by_material, merged_payments, item)
         self._update_item_detail_back_label()
+
+    def _choose_item_template(self) -> None:
+        if self._template_service is None or self._item_service is None:
+            return
+        try:
+            templates = self._template_service.list_templates()
+            if not templates:
+                QMessageBox.information(self, "关联模板", "请先在模板管理中创建模板。")
+                return
+            item = self._item_service.get_item(self._current_item_detail_id)
+            names = [template.name for template in templates]
+            current = next((i for i, t in enumerate(templates) if t.id == item.template_id), 0)
+            name, accepted = QInputDialog.getItem(
+                self, "关联模板", "选择模板并同步此物品的材料清单", names, current, False
+            )
+            if accepted:
+                self._item_service.assign_template(item.id, templates[names.index(name)].id)
+                self._populate_item_detail(item.id)
+                self.refresh_all_items()
+                self._refresh_current_batch_detail()
+        except (ItemServiceError, TemplateServiceError, SQLAlchemyError) as error:
+            logger.exception("Failed to assign item template")
+            QMessageBox.warning(self, "无法关联模板", str(error))
+
+    def _edit_current_item(self) -> None:
+        if self._item_service is None or self._template_service is None:
+            return
+        try:
+            item = self._item_service.get_item(self._current_item_detail_id)
+            dialog = NewItemDialog(item.batch.name, self._template_service.list_templates(), self, item=item)
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            self._item_service.update_item(
+                item.id, name=dialog.name_input.text(), template_id=dialog.template_input.currentData(),
+                unit_price_cents=None if dialog.uses_legacy_total() else dialog.unit_price_cents(),
+                warehouse_receipt_choice=dialog.warehouse_receipt_choice(),
+                quantity=dialog.quantity_input.value(), purchase_date=dialog.purchase_date(),
+                merchant=dialog.merchant_input.text(), platform=dialog.platform_input.text(),
+                order_number=dialog.order_number_input.text(), notes=dialog.notes_input.toPlainText(),
+            )
+        except (ItemServiceError, TemplateServiceError, AttachmentServiceError, ValueError, OSError, SQLAlchemyError) as error:
+            logger.exception("Failed to edit item")
+            QMessageBox.warning(self, "无法保存物品", str(error))
+            return
+        self._populate_item_detail(item.id)
 
     def _update_item_detail_back_label(self) -> None:
         """Name the real return target of the Item Detail back link."""
@@ -2708,6 +2881,7 @@ class MainWindow(QMainWindow):
         self,
         item_id: int,
         attachments_by_material: dict[int, list[Attachment]],
+        merged_payments: list[Attachment],
         item: Item,
     ) -> None:
         """Render the payment-merge workflow using the merge service's selection rule."""
@@ -2716,6 +2890,7 @@ class MainWindow(QMainWindow):
         material_type_ids = {
             requirement.material_type.code: requirement.material_type_id
             for requirement in item.requirements
+            if requirement.required
         }
         order_id = material_type_ids.get("order_screenshot")
         payment_id = material_type_ids.get(PAYMENT_SCREENSHOT_CODE)
@@ -2723,13 +2898,18 @@ class MainWindow(QMainWindow):
         # The merge needs both screenshots; templates that do not ask for an
         # order screenshot have no payment certificate step at all.
         merge_applicable = order_id is not None and payment_id is not None
-        self.merged_payment_section.setVisible(merge_applicable)
-        if not merge_applicable:
+        self.merged_payment_section.setVisible(merge_applicable or bool(merged_payments))
+        if not merge_applicable and not merged_payments:
             return
 
         title = QLabel("支付凭证")
         title.setObjectName("mergedPaymentSectionTitle")
         self.merged_payment_section_layout.addWidget(title)
+        if not merge_applicable:
+            self.merged_payment_section_layout.addWidget(
+                self._build_attachment_grid(list(reversed(merged_payments)))
+            )
+            return
         description = QLabel("订单截图与支付截图将合并为最终提交用的支付截图")
         description.setObjectName("mergedPaymentSectionDescription")
         description.setWordWrap(True)
@@ -2775,10 +2955,7 @@ class MainWindow(QMainWindow):
         arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
         source_layout.addWidget(arrow)
 
-        latest_result = self._latest_usable_merged_payment(
-            attachments_by_material.get(payment_id, []) if payment_id is not None else [],
-            payment_id,
-        )
+        latest_result = self._latest_usable_merged_payment(merged_payments, payment_id)
         result = QFrame()
         result.setObjectName("mergedPaymentResult")
         result_layout = QVBoxLayout(result)
@@ -2789,16 +2966,11 @@ class MainWindow(QMainWindow):
         result_layout.addWidget(result_title)
         if latest_result is None:
             result_layout.addWidget(self._build_merge_placeholder())
-            empty = QLabel("尚未生成合并支付截图")
+            empty = QLabel("合并图文件缺失" if merged_payments else "尚未生成合并支付截图")
             empty.setObjectName("mergedPaymentEmpty")
             result_layout.addWidget(empty, 0, Qt.AlignmentFlag.AlignLeft)
         else:
-            # 凭证区只做预览：删除入口保留在材料卡片（完整附件列表）里。
-            result_layout.addWidget(
-                self._build_attachment_card(
-                    latest_result, inline=True, allow_delete=False
-                )
-            )
+            result_layout.addWidget(self._build_attachment_card(latest_result, inline=True))
         result_layout.addStretch()
         source_layout.addWidget(result, 1, Qt.AlignmentFlag.AlignTop)
         self.merged_payment_section_layout.addLayout(source_layout)
@@ -2845,6 +3017,15 @@ class MainWindow(QMainWindow):
             )
         action_row.addStretch()
         self.merged_payment_section_layout.addLayout(action_row)
+        other_results = [
+            entry for entry in reversed(merged_payments)
+            if latest_result is None or entry.id != latest_result.id
+        ]
+        if other_results:
+            history_title = QLabel("其他合并结果")
+            history_title.setObjectName("mergedPaymentResultTitle")
+            self.merged_payment_section_layout.addWidget(history_title)
+            self.merged_payment_section_layout.addWidget(self._build_attachment_grid(other_results))
 
     @staticmethod
     def _build_merge_placeholder(text: str = "待上传") -> QLabel:
@@ -2874,7 +3055,7 @@ class MainWindow(QMainWindow):
         self, attachments: list[Attachment]
     ) -> Attachment | None:
         for attachment in reversed(attachments):
-            if attachment.is_derived or attachment.file_extension.lower() not in _IMAGE_ATTACHMENT_EXTENSIONS:
+            if attachment.file_extension.lower() not in _IMAGE_ATTACHMENT_EXTENSIONS:
                 continue
             if self._get_attachment_display_path(attachment.id) is not None:
                 return attachment
@@ -2910,7 +3091,7 @@ class MainWindow(QMainWindow):
             )
             filename.setObjectName("mergedPaymentSourceFilename")
             layout.addWidget(filename)
-        elif not any(not attachment.is_derived for attachment in attachments):
+        elif not attachments:
             layout.addWidget(self._build_merge_placeholder())
             missing = QLabel(f"缺少{title}")
             missing.setObjectName("mergedPaymentSourceMissing")
@@ -2921,17 +3102,12 @@ class MainWindow(QMainWindow):
             unsupported.setObjectName("mergedPaymentSourceUnsupported")
             unsupported.setWordWrap(True)
             layout.addWidget(unsupported, 0, Qt.AlignmentFlag.AlignLeft)
-            latest_attachment = next(
-                (attachment for attachment in reversed(attachments) if not attachment.is_derived),
-                None,
+            filename = ElidedLabel(
+                attachments[-1].stored_filename,
+                elide_mode=Qt.TextElideMode.ElideMiddle,
             )
-            if latest_attachment is not None:
-                filename = ElidedLabel(
-                    latest_attachment.stored_filename,
-                    elide_mode=Qt.TextElideMode.ElideMiddle,
-                )
-                filename.setObjectName("mergedPaymentSourceFilename")
-                layout.addWidget(filename)
+            filename.setObjectName("mergedPaymentSourceFilename")
+            layout.addWidget(filename)
         layout.addStretch()
         return card
 
@@ -3038,7 +3214,6 @@ class MainWindow(QMainWindow):
         attachment: Attachment,
         *,
         inline: bool = False,
-        allow_delete: bool = True,
     ) -> QFrame:
         """Render an attachment using only its existing stored archive file."""
         card = QFrame()
@@ -3088,9 +3263,7 @@ class MainWindow(QMainWindow):
         filename_label.setObjectName("attachmentFilename")
         layout.addWidget(filename_label)
         layout.addStretch()
-        layout.addWidget(
-            self._build_attachment_actions(attachment_id, allow_delete=allow_delete)
-        )
+        layout.addWidget(self._build_attachment_actions(attachment_id))
         return card
 
     def _get_attachment_display_path(self, attachment_id: int) -> Path | None:
@@ -3141,15 +3314,7 @@ class MainWindow(QMainWindow):
             return f"{file_size / 1024:.1f} KB"
         return f"{file_size / (1024 * 1024):.1f} MB"
 
-    def _build_attachment_actions(
-        self, attachment_id: int, *, allow_delete: bool = True
-    ) -> QWidget:
-        """Row of attachment actions.
-
-        The merged-payment preview passes ``allow_delete=False`` so deleting a
-        file only happens from the material card, where the full attachment
-        list lives.
-        """
+    def _build_attachment_actions(self, attachment_id: int) -> QWidget:
         widget = QWidget()
         widget.setObjectName("attachmentActions")
         layout = QHBoxLayout(widget)
@@ -3170,14 +3335,13 @@ class MainWindow(QMainWindow):
             lambda _checked=False: self._open_attachment_folder(attachment_id)
         )
         layout.addWidget(open_folder_button)
-        if allow_delete:
-            remove_button = QPushButton("\u5220\u9664")
-            remove_button.setObjectName("attachmentDangerAction")
-            remove_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            remove_button.clicked.connect(
-                lambda _checked=False: self._remove_attachment(attachment_id)
-            )
-            layout.addWidget(remove_button)
+        remove_button = QPushButton("\u5220\u9664")
+        remove_button.setObjectName("attachmentDangerAction")
+        remove_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        remove_button.clicked.connect(
+            lambda _checked=False: self._remove_attachment(attachment_id)
+        )
+        layout.addWidget(remove_button)
         return widget
 
     def _open_attachment(self, attachment_id: int) -> None:
@@ -3546,11 +3710,14 @@ class MainWindow(QMainWindow):
             self, "_item_detail_return_page_index", ALL_ITEMS_PAGE_INDEX
         )
         if page_index == BATCH_DETAIL_PAGE_INDEX:
+            self._refresh_current_batch_detail()
             self.navigation.setCurrentRow(BATCH_LIST_PAGE_INDEX)
             self._set_page(BATCH_DETAIL_PAGE_INDEX)
             return
-        self.navigation.setCurrentRow(page_index)
-        self._set_page(page_index)
+        if self.navigation.currentRow() == page_index:
+            self._show_navigation_page(page_index)
+        else:
+            self.navigation.setCurrentRow(page_index)
 
     def refresh_batch_list(self) -> None:
         """Refresh displayed batch summaries through the application service."""
@@ -4300,7 +4467,9 @@ class MainWindow(QMainWindow):
                 platform=dialog.platform_input.text(),
                 merchant=dialog.merchant_input.text(),
                 order_number=dialog.order_number_input.text(),
-                total_amount_cents=dialog.total_amount_cents(),
+                unit_price_cents=dialog.unit_price_cents(),
+                warehouse_receipt_choice=dialog.warehouse_receipt_choice(),
+                quantity=dialog.quantity_input.value(),
                 notes=dialog.notes_input.toPlainText(),
             )
             self.refresh_batch_list()
@@ -4323,8 +4492,10 @@ class MainWindow(QMainWindow):
                 return
 
     def _show_batch_list(self) -> None:
-        self.navigation.setCurrentRow(BATCH_LIST_PAGE_INDEX)
-        self._set_page(BATCH_LIST_PAGE_INDEX)
+        if self.navigation.currentRow() == BATCH_LIST_PAGE_INDEX:
+            self._show_navigation_page(BATCH_LIST_PAGE_INDEX)
+        else:
+            self.navigation.setCurrentRow(BATCH_LIST_PAGE_INDEX)
 
     def _open_new_batch_dialog(self) -> None:
         if self._batch_service is None:

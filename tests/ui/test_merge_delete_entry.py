@@ -1,9 +1,8 @@
-"""合并支付截图：凭证区只做预览，材料卡片是唯一的删除入口。"""
+"""支付原图和生成的提交凭证各自在对应区域展示、计数与管理。"""
 
 from __future__ import annotations
 
 import os
-import tempfile
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -79,22 +78,13 @@ def _detail_window(
     return window, database, attachments, merge_service, item.id
 
 
-def _derived_card(window: MainWindow) -> QFrame:
-    return next(
-        card
-        for card in window.item_detail_materials.findChildren(QFrame, "attachmentCard")
-        if "合并提交文件"
-        in card.findChild(QLabel, "attachmentFilename").toolTip()
-    )
-
-
 def _button_texts(widget: QWidget) -> list[str]:
     actions = widget.findChild(QWidget, "attachmentActions")
     assert actions is not None
     return [button.text() for button in actions.findChildren(QPushButton)]
 
 
-def test_merged_preview_offers_open_and_folder_but_no_delete(tmp_path: Path) -> None:
+def test_payment_material_shows_and_counts_only_the_uploaded_original(tmp_path: Path) -> None:
     application = QApplication.instance() or QApplication([])
     window, database, attachments, _merge, item_id = _detail_window(tmp_path)
     try:
@@ -103,39 +93,69 @@ def test_merged_preview_offers_open_and_folder_but_no_delete(tmp_path: Path) -> 
 
         preview = window.merged_payment_section.findChild(QFrame, "attachmentCard")
         assert preview is not None
-        assert _button_texts(preview) == ["打开", "文件夹"]
-        assert not [
-            button
-            for button in window.merged_payment_section.findChildren(QPushButton)
-            if button.text() == "删除"
-        ]
+        assert _button_texts(preview) == ["打开", "文件夹", "删除"]
 
         derived = [entry for entry in attachments.list_attachments(item_id) if entry.is_derived]
         assert len(derived) == 1
-        # 预览与材料卡指向同一条附件记录。
-        material_card = _derived_card(window)
-        assert preview.findChild(QLabel, "attachmentFilename").toolTip() == (
-            material_card.findChild(QLabel, "attachmentFilename").toolTip()
+        payment = next(
+            section for section in window.item_detail_materials.findChildren(QFrame, "materialSection")
+            if section.property("materialTypeId") == derived[0].material_type_id
         )
+        assert payment.findChild(QLabel, "materialAttachmentCount").text() == "1 个附件"
+        originals = payment.findChildren(QFrame, "attachmentCard")
+        assert len(originals) == 1
+        assert "合并" not in originals[0].findChild(QLabel, "attachmentFilename").toolTip()
+        assert derived[0].stored_filename in preview.findChild(QLabel, "attachmentFilename").toolTip()
     finally:
         window.close()
         database.dispose()
 
 
-def test_material_card_keeps_delete_as_the_only_entry(tmp_path: Path) -> None:
+def test_previous_merges_remain_accessible_after_template_changes(tmp_path: Path) -> None:
     application = QApplication.instance() or QApplication([])
-    window, database, _attachments, _merge, _item_id = _detail_window(tmp_path)
+    window, database, _attachments, merge, item_id = _detail_window(tmp_path)
     try:
-        window.generate_merged_payment_screenshot_button.click()
-        application.processEvents()
-
-        assert _button_texts(_derived_card(window)) == ["打开", "文件夹", "删除"]
+        first, second = merge.generate(item_id), merge.generate(item_id)
+        window._populate_item_detail(item_id)
+        cards = window.merged_payment_section.findChildren(QFrame, "attachmentCard")
+        assert len(cards) == 2
+        assert first.stored_filename in cards[1].findChild(QLabel, "attachmentFilename").toolTip()
+        assert _button_texts(cards[1]) == ["打开", "文件夹", "删除"]
+        template_id = ItemService(database).get_item(item_id).template_id
+        TemplateService(database).remove_material(template_id, "payment_screenshot")
+        window._populate_item_detail(item_id)
+        previous = window.merged_payment_section.findChildren(QFrame, "attachmentCard")
+        assert len(previous) == 2
+        assert second.stored_filename in previous[0].findChild(QLabel, "attachmentFilename").toolTip()
+        assert not window.merged_payment_section.isHidden()
+        assert all("合并" not in label.toolTip()
+                   for label in window.item_detail_materials.findChildren(QLabel, "attachmentFilename"))
     finally:
         window.close()
         database.dispose()
 
 
-def test_deleting_from_the_material_card_clears_the_preview(tmp_path: Path, monkeypatch) -> None:
+def test_merged_file_cannot_fill_an_empty_payment_upload_section(tmp_path: Path) -> None:
+    application = QApplication.instance() or QApplication([])
+    window, database, attachments, merge, item_id = _detail_window(tmp_path)
+    try:
+        result = merge.generate(item_id)
+        original = next(entry for entry in attachments.list_attachments(item_id)
+                        if entry.material_type_id == result.material_type_id and not entry.is_derived)
+        attachments.remove_attachment(original.id)
+        window._populate_item_detail(item_id)
+        payment = next(section for section in window.item_detail_materials.findChildren(QFrame, "materialSection")
+                       if section.property("materialTypeId") == result.material_type_id)
+        assert payment.findChild(QFrame, "attachmentCard") is None
+        assert payment.findChild(QLabel, "materialMissingState").text() == "缺少材料"
+        assert window.merged_payment_section.findChild(QFrame, "attachmentCard") is not None
+        assert not window.generate_merged_payment_screenshot_button.isEnabled()
+    finally:
+        window.close()
+        database.dispose()
+
+
+def test_deleting_merged_result_keeps_the_originals(tmp_path: Path, monkeypatch) -> None:
     application = QApplication.instance() or QApplication([])
     window, database, attachments, _merge, item_id = _detail_window(tmp_path)
     monkeypatch.setattr(
@@ -148,7 +168,7 @@ def test_deleting_from_the_material_card_clears_the_preview(tmp_path: Path, monk
         application.processEvents()
         assert window.merged_payment_section.findChild(QFrame, "attachmentCard") is not None
 
-        card = _derived_card(window)
+        card = window.merged_payment_section.findChild(QFrame, "attachmentCard")
         next(
             button
             for button in card.findChild(QWidget, "attachmentActions").findChildren(QPushButton)
@@ -157,6 +177,7 @@ def test_deleting_from_the_material_card_clears_the_preview(tmp_path: Path, monk
         application.processEvents()
 
         assert not [entry for entry in attachments.list_attachments(item_id) if entry.is_derived]
+        assert len(attachments.list_attachments(item_id)) == 2
         # 凭证区不留失效引用：预览消失，回到"尚未生成"。
         assert window.merged_payment_section.findChild(QFrame, "attachmentCard") is None
         empty = window.merged_payment_section.findChild(QLabel, "mergedPaymentEmpty")

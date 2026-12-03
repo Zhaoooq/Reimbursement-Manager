@@ -13,6 +13,10 @@ class DefaultMaterialType:
     description: str
 
 
+WAREHOUSE_RECEIPT = DefaultMaterialType(
+    code="warehouse_receipt", name="入库单", description="报销物品办理入库的凭证。"
+)
+
 DEFAULT_MATERIAL_TYPES: tuple[DefaultMaterialType, ...] = (
     DefaultMaterialType(
         code="physical_photo",
@@ -44,6 +48,7 @@ DEFAULT_MATERIAL_TYPES: tuple[DefaultMaterialType, ...] = (
         name="其他",
         description="其他需要归档的补充报销材料。",
     ),
+    WAREHOUSE_RECEIPT,
 )
 
 

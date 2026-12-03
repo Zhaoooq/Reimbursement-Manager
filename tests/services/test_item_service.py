@@ -3,7 +3,8 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
+from sqlalchemy.orm import Session
 
 from reimbursement_manager.database import DatabaseManager
 from reimbursement_manager.database.models import (
@@ -91,7 +92,7 @@ def test_create_item_copies_template_materials_and_all_item_fields(
     ]
 
 
-def test_existing_item_requirements_are_independent_of_template_changes(
+def test_existing_item_requirements_follow_template_changes(
     database: DatabaseManager,
 ) -> None:
     template_service = TemplateService(database)
@@ -117,11 +118,11 @@ def test_existing_item_requirements_are_independent_of_template_changes(
     ] == [
         ("physical_photo", True),
         ("payment_screenshot", True),
-        ("invoice", True),
-        ("order_screenshot", True),
+        ("invoice", False),
     ]
 
     template_service.add_material(template.id, "order_detail", required=False)
+    assert item_service.get_item(item.id).requirements[-1].material_type.code == "order_detail"
     new_item = item_service.create_item(
         batch_id=item.batch_id,
         template_id=template.id,
@@ -139,12 +140,87 @@ def test_existing_item_requirements_are_independent_of_template_changes(
     ]
 
 
+def test_template_sync_preserves_uploads_status_and_other_templates(
+    database: DatabaseManager, tmp_path: Path
+) -> None:
+    templates = TemplateService(database)
+    templates.ensure_default_template()
+    original = templates.create_template("原模板", materials={"invoice": True})
+    other = templates.create_template("另一模板", materials={"invoice": True})
+    batch = create_batch(database)
+    items = ItemService(database)
+    first = items.create_item(batch_id=batch, template_id=original.id, sequence_number=1, name="甲")
+    second = items.create_item(batch_id=batch, template_id=other.id, sequence_number=2, name="乙")
+    storage = StoragePathService(tmp_path / "archive")
+    attachments = AttachmentService(database, storage)
+    source = tmp_path / "发票.pdf"
+    source.write_bytes(b"invoice")
+    uploaded = attachments.add_attachment(
+        item_id=first.id, material_type_id=first.requirements[0].material_type_id,
+        source_path=source,
+    )
+    with database.transaction() as session:
+        session.get(Item, first.id).status = ReimbursementStatus.SUBMITTED
+
+    templates.update_template(original.id, name="新名称", materials={"order_detail": True})
+    stored = items.get_item(first.id)
+    assert stored.status is ReimbursementStatus.SUBMITTED
+    assert {r.material_type.code: r.required for r in stored.requirements} == {
+        "order_detail": True,
+    }
+    assert storage.resolve_relative_path(uploaded.relative_path).read_bytes() == b"invoice"
+    assert [a.id for a in attachments.list_attachments(first.id)] == [uploaded.id]
+    assert [(r.material_type.code, r.required) for r in items.get_item(second.id).requirements] == [
+        ("invoice", True)
+    ]
+
+    templates.delete_template(original.id)
+    assert items.get_item(first.id).template_id is None
+    assert len(items.get_item(first.id).requirements) == 1
+    items.assign_template(first.id, other.id)
+    assert items.get_item(first.id).template_id == other.id
+    assert [(r.material_type.code, r.required) for r in items.get_item(first.id).requirements] == [
+        ("invoice", True)
+    ]
+
+
+def test_failed_template_save_rolls_back_all_linked_items(
+    database: DatabaseManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    templates = TemplateService(database)
+    templates.ensure_default_template()
+    template = templates.create_template("原名", materials={"invoice": True})
+    items = ItemService(database)
+    batch = create_batch(database)
+    first = items.create_item(batch_id=batch, template_id=template.id, sequence_number=1, name="甲")
+    second = items.create_item(batch_id=batch, template_id=template.id, sequence_number=2, name="乙")
+    write = ItemRepository.create_requirement
+
+    def fail_one(repository: ItemRepository, requirement: MaterialRequirement) -> MaterialRequirement:
+        if requirement.item.id == second.id:
+            raise RuntimeError("注入故障")
+        return write(repository, requirement)
+
+    monkeypatch.setattr(ItemRepository, "create_requirement", fail_one)
+    with pytest.raises(RuntimeError, match="注入故障"):
+        templates.update_template(template.id, name="改名", materials={"order_detail": True})
+    assert templates.get_template(template.id).name == "原名"
+    for item in (first, second):
+        assert [r.material_type.code for r in items.get_item(item.id).requirements] == ["invoice"]
+
+
 def test_create_item_validates_parents_values_and_duplicate_sequence(
     database: DatabaseManager,
 ) -> None:
     template = TemplateService(database).ensure_default_template()
     batch_id = create_batch(database)
     service = ItemService(database)
+
+    with pytest.raises(ValueError, match="总金额"):
+        service.create_item(
+            batch_id=batch_id, template_id=template.id, sequence_number=1,
+            name="冲突金额", quantity=2, unit_price_cents=20001, total_amount_cents=20001,
+        )
 
     with pytest.raises(BatchNotFoundError):
         service.create_item(
@@ -579,3 +655,61 @@ def test_compact_sequences_restores_files_when_a_storage_rename_fails(
     ] == [("甲", 2), ("乙", 3), ("丙", 4)]
     for original_path in original_paths:
         assert original_path.read_bytes() == b"invoice"
+
+
+def test_edit_renames_archived_file_atomically_and_preserves_status(
+    database: DatabaseManager, tmp_path: Path
+) -> None:
+    template = TemplateService(database).ensure_default_template()
+    storage = StoragePathService(tmp_path / "archive")
+    attachments = AttachmentService(database, storage)
+    items = ItemService(database, attachments)
+    item = items.create_item(batch_id=create_batch(database), template_id=template.id,
+                             sequence_number=1, name="配件", quantity=2, unit_price_cents=19999)
+    source = tmp_path / "invoice.pdf"
+    invoice = add_invoice_attachment(database, attachments, item_id=item.id, source_path=source)
+    original = storage.resolve_relative_path(invoice.relative_path)
+    with database.transaction() as session:
+        session.get(Item, item.id).status = ReimbursementStatus.SUBMITTED
+
+    def save() -> Item:
+        return items.update_item(
+            item.id, name="零件", quantity=3, unit_price_cents=20001, template_id=template.id,
+            purchase_date=date(2026, 12, 3), platform="网店", merchant="商户",
+            order_number="P12", notes="说明",
+        )
+
+    def fail_commit(session: Session) -> None:
+        raise RuntimeError("injected commit failure")
+
+    event.listen(Session, "before_commit", fail_commit)
+    try:
+        with pytest.raises(RuntimeError, match="injected commit failure"):
+            save()
+    finally:
+        event.remove(Session, "before_commit", fail_commit)
+    assert original.read_bytes() == b"invoice"
+    assert items.get_item(item.id).name == "配件"
+    assert attachments.list_attachments(item.id)[0].relative_path == invoice.relative_path
+    updated = save()
+    assert updated.status is ReimbursementStatus.SUBMITTED
+    assert (updated.total_amount_cents, updated.order_number, updated.purchase_date) == (60003, "P12", date(2026, 12, 3))
+    assert "入库单" not in [r.material_type.name for r in updated.requirements if r.required]
+    archived = attachments.get_attachment_path(invoice.id)
+    assert archived.name == "001_零件_发票_01.pdf"
+    assert archived.parent.name == "001_零件" and archived.read_bytes() == source.read_bytes()
+    assert not original.exists()
+
+
+def test_edit_unlinked_legacy_item_preserves_amount_and_materials(database: DatabaseManager) -> None:
+    templates = TemplateService(database)
+    template = templates.ensure_default_template()
+    items = ItemService(database)
+    item = items.create_item(batch_id=create_batch(database), template_id=template.id, sequence_number=1,
+                             name="旧物品", quantity=3, total_amount_cents=100)
+    templates.delete_template(template.id)
+    updated = items.update_item(item.id, name=item.name, quantity=3, unit_price_cents=None,
+                                template_id=None, purchase_date=None, merchant=None, platform=None,
+                                order_number=None, notes="新备注")
+    assert updated.unit_price_cents is None and updated.total_amount_cents == 100
+    assert updated.template_id is None and len(updated.requirements) == 4

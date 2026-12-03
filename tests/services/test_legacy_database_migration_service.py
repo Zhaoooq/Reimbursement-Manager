@@ -18,7 +18,7 @@ from reimbursement_manager.services.legacy_database_migration_service import (
 
 PROJECT_ROOT = AppSettings.default_project_root()
 INITIAL_REVISION = "20260828_0001"
-HEAD_REVISION = "20260829_0002"
+HEAD_REVISION = "20261203_0004"
 
 
 def create_database(path: Path, batch_name: str) -> None:

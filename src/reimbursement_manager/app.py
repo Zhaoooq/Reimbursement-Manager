@@ -2,7 +2,7 @@ from pathlib import Path
 import logging
 import sys
 
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from reimbursement_manager import updater
@@ -28,6 +28,7 @@ from reimbursement_manager.services import (
     WorkflowService,
 )
 from reimbursement_manager.services.backup_service import BackupService
+from reimbursement_manager.ui.icons import icon_directory
 from reimbursement_manager.ui.ui_trace import install_trace
 from reimbursement_manager.ui.windows import MainWindow
 from reimbursement_manager.ui.windows.update_dialog import UpdateContext
@@ -156,6 +157,7 @@ def main(
     )
 
     application = QApplication.instance() or QApplication([])
+    application.setWindowIcon(QIcon(str(icon_directory() / "app.ico")))
     install_trace(application)
     application.setFont(QFont("Microsoft YaHei UI", 9))
     update_context = build_update_context(settings, frozen=frozen)

@@ -30,6 +30,7 @@ where = ["src"]
 version = {attr = "reimbursement_manager.version.__version__"}
 
 [tool.setuptools.package-data]
+"reimbursement_manager.ui" = ["resources/icons/app.ico"]
 "reimbursement_manager.ui.styles" = ["*.qss"]
 
 [tool.pytest.ini_options]

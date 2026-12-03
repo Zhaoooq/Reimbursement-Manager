@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QImage
 from reimbursement_manager.database import DatabaseManager
 from reimbursement_manager.database.models import Base
 from reimbursement_manager.database.repositories import MaterialTypeRepository
+from reimbursement_manager.domain.enums import WarehouseReceiptChoice
 from reimbursement_manager.services import (
     AttachmentService,
     BatchService,
@@ -114,6 +115,57 @@ def test_exports_only_final_submission_materials_and_renames_merge(
     assert not any("订单截图" in name for name in names)
     assert not any("合并" in name for name in names)
     assert all(path.is_file() for path in result.exported_files)
+
+
+def test_item_receipt_choice_controls_missing_materials_and_export(
+    database: DatabaseManager, tmp_path: Path
+) -> None:
+    templates = TemplateService(database)
+    templates.ensure_default_template()
+    template = templates.create_template("设备", materials={"warehouse_receipt": False})
+    items = ItemService(database)
+    batch = BatchService(database).create_batch(name="设备")
+    storage = StoragePathService(tmp_path / "archive")
+    readiness = SubmissionReadinessService(database, storage)
+    follow = items.create_item(batch_id=batch.id, template_id=template.id, sequence_number=1,
+                               name="设备", unit_price_cents=20_001, quantity=3)
+    required = items.create_item(batch_id=batch.id, template_id=template.id, sequence_number=2,
+                                 name="配件", unit_price_cents=500,
+                                 warehouse_receipt_choice=WarehouseReceiptChoice.REQUIRED)
+    excluded = items.create_item(batch_id=batch.id, template_id=template.id, sequence_number=3,
+                                 name="器材", unit_price_cents=50_000,
+                                 warehouse_receipt_choice=WarehouseReceiptChoice.EXCLUDED)
+    assert follow.total_amount_cents == 60_003
+    assert readiness.calculate(follow.id).is_ready
+    templates.set_material_required(template.id, "warehouse_receipt", required=True)
+    assert [m.code for m in readiness.calculate(follow.id).missing] == ["warehouse_receipt"]
+    assert readiness.calculate(excluded.id).is_ready
+    templates.remove_material(template.id, "warehouse_receipt")
+    assert readiness.calculate(follow.id).is_ready
+    assert [m.code for m in readiness.calculate(required.id).missing] == ["warehouse_receipt"]
+    source = tmp_path / "收货.pdf"
+    source.write_bytes(b"receipt")
+    attachments = AttachmentService(database, storage)
+    receipt = attachments.add_attachment(
+        item_id=required.id, material_type_id=material_type_id(database, "warehouse_receipt"),
+        source_path=source,
+    )
+    assert readiness.calculate(required.id).is_ready
+    result = ExportService(database, storage).export_item(required.id, tmp_path / "export")
+    assert [(path.name, path.read_bytes()) for path in result.exported_files] == [
+        ("002_配件_入库单_01.pdf", b"receipt")
+    ]
+    second = templates.create_template("无入库单", materials={})
+    items.assign_template(required.id, second.id)
+    assert items.get_item(required.id).requirements[0].required
+    updated = items.update_item(
+        required.id, name="配件", quantity=2, unit_price_cents=30_000, template_id=second.id,
+        purchase_date=None, merchant=None, platform=None, order_number=None, notes=None,
+        warehouse_receipt_choice=WarehouseReceiptChoice.FOLLOW_TEMPLATE,
+    )
+    assert updated.requirements == []
+    assert readiness.calculate(required.id).required_count == 0
+    assert attachments.get_attachment_path(receipt.id).read_bytes() == b"receipt"
 
 
 def test_exports_all_physical_photos_in_deterministic_order(

@@ -25,6 +25,7 @@ from reimbursement_manager.database import DatabaseManager
 from reimbursement_manager.database.models import Base, Item
 from reimbursement_manager.database.repositories import MaterialTypeRepository
 from reimbursement_manager.domain import ReimbursementStatus
+from reimbursement_manager.domain.enums import WarehouseReceiptChoice
 from reimbursement_manager.services import (
     AttachmentService,
     BatchExportResult,
@@ -717,11 +718,16 @@ def test_new_item_from_batch_detail_uses_template_and_refreshes_detail(
         def template_id(self) -> int:
             return template.id
 
+        def warehouse_receipt_choice(self) -> WarehouseReceiptChoice:
+            return WarehouseReceiptChoice.REQUIRED
+
         def purchase_date(self):
             return None
 
-        def total_amount_cents(self) -> int:
-            return 12345
+        quantity_input = SimpleNamespace(value=lambda: 3)
+
+        def unit_price_cents(self) -> int:
+            return 4115
 
     monkeypatch.setattr(main_window, "NewItemDialog", NewItemDialogStub)
     window = MainWindow(
@@ -741,8 +747,8 @@ def test_new_item_from_batch_detail_uses_template_and_refreshes_detail(
         ] == [
             "树莓派 Zero 2 W",
             "¥123.45",
-            "0/4",
-            "实物照片、支付截图、发票、订单截图",
+            "0/5",
+            "实物照片、支付截图、发票、订单截图、入库单",
         ]
         created_id = item_service.list_items_by_batch(batch.id)[0].id
         created = item_service.get_item(created_id)
@@ -751,6 +757,8 @@ def test_new_item_from_batch_detail_uses_template_and_refreshes_detail(
         assert created.merchant == "电子器材店"
         assert created.order_number == "ORDER-001"
         assert created.total_amount_cents == 12345
+        assert (created.unit_price_cents, created.quantity) == (4115, 3)
+        assert created.warehouse_receipt_choice == WarehouseReceiptChoice.REQUIRED
         assert [
             (requirement.material_type.code, requirement.required)
             for requirement in created.requirements
@@ -759,6 +767,7 @@ def test_new_item_from_batch_detail_uses_template_and_refreshes_detail(
             ("payment_screenshot", True),
             ("invoice", True),
             ("order_screenshot", True),
+            ("warehouse_receipt", True),
         ]
     finally:
         window.close()
@@ -1021,7 +1030,7 @@ def test_new_material_type_dialog_rejects_blank_name(monkeypatch) -> None:
         dialog.close()
 
 
-def test_template_editor_changes_do_not_change_existing_item_materials() -> None:
+def test_template_editor_synchronizes_existing_item_materials() -> None:
     application = QApplication.instance() or QApplication([])
     del application
     database = DatabaseManager.in_memory()
@@ -1047,7 +1056,6 @@ def test_template_editor_changes_do_not_change_existing_item_materials() -> None
         assert {requirement.material_type.code for requirement in stored_item.requirements} == {
             "physical_photo",
             "payment_screenshot",
-            "invoice",
             "order_screenshot",
         }
     finally:
@@ -1058,19 +1066,179 @@ def test_template_editor_changes_do_not_change_existing_item_materials() -> None
 def test_new_item_dialog_converts_amount_to_cents_without_float() -> None:
     application = QApplication.instance() or QApplication([])
     del application
-    dialog = NewItemDialog("实验耗材", [SimpleNamespace(id=1, name="普通购物")])
+    receipt = SimpleNamespace(material_type=SimpleNamespace(code="warehouse_receipt"), required=True)
+    dialog = NewItemDialog("实验耗材", [SimpleNamespace(id=1, name="普通购物", materials=[]),
+                                     SimpleNamespace(id=2, name="设备", materials=[receipt])])
     try:
         assert dialog.objectName() == "standardDialog"
         assert dialog.minimumWidth() == 560
         assert dialog.buttons.button(QDialogButtonBox.StandardButton.Save).text() == "创建物品"
         assert dialog.total_amount_cents() == 0
-        dialog.amount_input.setText("123.45")
-        assert dialog.total_amount_cents() == 12345
-        dialog.amount_input.setText("1.001")
+        dialog.unit_price_input.setText("123.45")
+        dialog.quantity_input.setValue(3)
+        assert dialog.total_amount_display.isReadOnly()
+        assert dialog.total_amount_display.text() == "370.35"
+        assert dialog.total_amount_cents() == 37035
+        assert dialog.receipt_hint.isHidden()
+        assert dialog.receipt_input.currentText() == "跟随模板（无需提交）"
+        dialog.unit_price_input.setText("200.00")
+        assert dialog.receipt_hint.isHidden()
+        dialog.unit_price_input.setText("200.01")
+        assert not dialog.receipt_hint.isHidden()
+        assert "请确认" in dialog.receipt_hint.text()
+        assert dialog.warehouse_receipt_choice() == WarehouseReceiptChoice.FOLLOW_TEMPLATE
+        dialog.template_input.setCurrentIndex(1)
+        assert dialog.receipt_input.currentText() == "跟随模板（必需）"
+        dialog.receipt_input.setCurrentText("无需提交")
+        assert dialog.total_amount_display.text() == "600.03"
+        dialog.unit_price_input.setText("20")
+        dialog.template_input.setCurrentIndex(0)
+        assert dialog.warehouse_receipt_choice() == WarehouseReceiptChoice.EXCLUDED
+        dialog.unit_price_input.setText("1.001")
+        assert dialog.total_amount_display.text() == ""
         with pytest.raises(ValueError, match="最多保留两位小数"):
             dialog.total_amount_cents()
     finally:
         dialog.close()
+
+
+def test_batch_back_stays_visible_and_refreshes_after_payment_upload_and_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    database = DatabaseManager.in_memory()
+    Base.metadata.create_all(database.engine)
+    storage = StoragePathService(tmp_path / "archive")
+    attachments = AttachmentService(database, storage)
+    templates = TemplateService(database)
+    template = templates.ensure_default_template()
+    batches = BatchService(database)
+    batch = batches.create_batch(name="测试批次")
+    items = ItemService(database, attachments)
+    item = items.create_item(batch_id=batch.id, template_id=template.id, sequence_number=1, name="物品")
+    window = MainWindow(batch_service=batches, item_service=items, template_service=templates,
+                        attachment_service=attachments, completeness_service=CompletenessService(database, storage),
+                        submission_readiness_service=SubmissionReadinessService(database, storage))
+    source = tmp_path / "payment.png"
+    image = QImage(3, 2, QImage.Format.Format_RGB32)
+    image.fill(QColor("green"))
+    assert image.save(str(source), "PNG")
+    monkeypatch.setattr(main_window.QFileDialog, "getOpenFileName", lambda *args: (str(source), ""))
+    try:
+        window.resize(1100, 700)
+        window.show()
+        window.navigation.setCurrentRow(BATCH_LIST_PAGE_INDEX)
+        window.batch_table.cellClicked.emit(0, 0)
+        assert "支付截图" in window.batch_detail_table.item(0, 3).text()
+        window.batch_detail_table.cellClicked.emit(0, 0)
+        app.processEvents()
+        back = window.back_to_all_items_button
+        pos = back.mapToGlobal(back.rect().center())
+        scroll = window.item_detail_scroll_area.verticalScrollBar()
+        assert scroll.maximum() > 0
+        scroll.setValue(scroll.maximum())
+        app.processEvents()
+        assert back.isVisible() and back.mapToGlobal(back.rect().center()) == pos
+        payment_type = next(r.material_type_id for r in item.requirements if r.material_type.code == "payment_screenshot")
+        section = next(s for s in _material_sections(window) if s.property("materialTypeId") == payment_type)
+        section.findChild(QPushButton, "itemDetailAddAttachmentButton").click()
+        back.click()
+        assert window.pages.currentIndex() == BATCH_DETAIL_PAGE_INDEX
+        assert window.batch_detail_table.item(0, 2).text() == "1/4"
+        assert window.batch_detail_table.item(0, 3).text() == "实物照片、发票、订单截图"
+        window.batch_detail_table.cellClicked.emit(0, 0)
+        monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+        window._remove_attachment(attachments.list_attachments(item.id)[0].id)
+        back.click()
+        assert window.batch_detail_table.item(0, 2).text() == "0/4"
+        assert "支付截图" in window.batch_detail_table.item(0, 3).text()
+    finally:
+        window.close()
+        database.dispose()
+
+
+def test_edit_button_prefills_item_and_refreshes_batch_totals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    database = DatabaseManager.in_memory()
+    Base.metadata.create_all(database.engine)
+    templates = TemplateService(database)
+    template = templates.ensure_default_template()
+    batches = BatchService(database)
+    batch = batches.create_batch(name="采购")
+    items = ItemService(database)
+    item = items.create_item(batch_id=batch.id, template_id=template.id, sequence_number=1,
+                             name="原名称", unit_price_cents=21000, quantity=2, notes="旧备注",
+                             warehouse_receipt_choice=WarehouseReceiptChoice.REQUIRED)
+    window = MainWindow(batch_service=batches, item_service=items, template_service=templates,
+                        completeness_service=CompletenessService(database, StoragePathService(tmp_path)))
+    try:
+        window.show()
+        window.navigation.setCurrentRow(BATCH_LIST_PAGE_INDEX)
+        window.batch_table.cellClicked.emit(0, 0)
+        window.batch_detail_table.cellClicked.emit(0, 0)
+        def edit(dialog: NewItemDialog) -> int:
+            assert dialog.name_input.text() == "原名称" and dialog.notes_input.toPlainText() == "旧备注"
+            assert dialog.unit_price_input.text() == "210.00" and dialog.quantity_input.value() == 2
+            assert dialog.receipt_input.currentText() == "需要提交"
+            dialog.receipt_input.setCurrentText("无需提交")
+            dialog.name_input.setText("更新名称")
+            dialog.quantity_input.setValue(3)
+            dialog.unit_price_input.setText("200.00")
+            dialog.merchant_input.setText("商家")
+            dialog.notes_input.setPlainText("更新备注")
+            dialog._accept_if_valid()
+            return dialog.result()
+        monkeypatch.setattr(NewItemDialog, "exec", edit)
+        window.edit_item_button.click()
+        assert window.item_detail_name_label.text() == "更新名称"
+        window.back_to_all_items_button.click()
+        assert window.batch_detail_table.item(0, 0).text() == "更新名称"
+        assert window.batch_detail_table.item(0, 1).text() == "¥600.00"
+        assert "入库单" not in window.batch_detail_table.item(0, 3).text()
+        updated = items.get_item(item.id)
+        assert updated.warehouse_receipt_choice == WarehouseReceiptChoice.EXCLUDED
+        assert (updated.sequence_number, updated.merchant, updated.notes) == (1, "商家", "更新备注")
+        assert window.batch_detail_overview_amount_label.text() == "¥600.00"
+    finally:
+        window.close()
+        database.dispose()
+
+
+def test_legacy_item_can_link_template_and_open_previous_uploads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    application = QApplication.instance() or QApplication([])
+    database = DatabaseManager.in_memory()
+    Base.metadata.create_all(database.engine)
+    templates = TemplateService(database)
+    first = templates.ensure_default_template()
+    chosen = templates.create_template("新材料", materials={"order_detail": True})
+    batch = BatchService(database).create_batch(name="批次")
+    items = ItemService(database)
+    item = items.create_item(batch_id=batch.id, template_id=first.id, sequence_number=1, name="旧设备")
+    invoice = next(r for r in item.requirements if r.material_type.code == "invoice")
+    storage = StoragePathService(tmp_path / "archive")
+    uploads = AttachmentService(database, storage)
+    source = tmp_path / "发票.pdf"
+    source.write_bytes(b"invoice")
+    uploaded = uploads.add_attachment(item_id=item.id, material_type_id=invoice.material_type_id, source_path=source)
+    templates.delete_template(first.id)
+    window = MainWindow(
+        item_service=items, template_service=templates, attachment_service=uploads,
+        completeness_service=CompletenessService(database, storage),
+    )
+    try:
+        window._populate_item_detail(item.id)
+        assert window.item_template_button.text() == "关联模板"
+        monkeypatch.setattr(main_window.QInputDialog, "getItem", lambda *args: (chosen.name, True))
+        window.item_template_button.click()
+        assert items.get_item(item.id).template_id == chosen.id
+        assert window.item_detail_completeness_label.text() == "缺少：订单详情"
+        assert window.item_detail_materials.findChild(QLabel, "attachmentFilename").text() == uploaded.stored_filename
+        assert uploads.get_attachment_path(uploaded.id).read_bytes() == b"invoice"
+    finally:
+        window.close()
+        database.dispose()
 
 
 def test_all_items_page_displays_and_searches_items(tmp_path) -> None:
@@ -1358,7 +1526,7 @@ def test_all_items_opens_item_detail_and_returns_with_all_attachments(
         assert window.pages.currentIndex() == ITEM_DETAIL_PAGE_INDEX
         assert window.item_detail_name_label.text() == "树莓派 Zero 2 W"
         assert window.item_detail_amount_label.text() == "¥123.45"
-        assert window.item_detail_primary_metadata_label.text() == "淘宝 · 2026-08-29"
+        assert window.item_detail_primary_metadata_label.text() == "单价 ¥123.45 × 1 · 淘宝 · 2026-08-29"
         assert window.item_detail_merchant_label.text() == "商家：电子器材店"
         assert window.item_detail_order_number_label.text() == "订单号：ORDER-001"
         assert window.item_detail_batch_label.text() == "所属批次：实验耗材"
@@ -1970,7 +2138,7 @@ def test_item_detail_header_and_workflow_card_follow_status(
     try:
         assert window.item_detail_name_label.text() == "树莓派 Zero 2 W"
         assert window.item_detail_amount_label.text() == "¥180.00"
-        assert window.item_detail_primary_metadata_label.text() == "淘宝 · 2026-08-20"
+        assert window.item_detail_primary_metadata_label.text() == "单价 ¥180.00 × 1 · 淘宝 · 2026-08-20"
         assert window.item_detail_merchant_label.text() == "商家：示例商家"
         assert window.item_detail_order_number_label.text() == "订单号：ORDER-007"
         assert window.item_detail_batch_label.text() == "所属批次：2026年8月实验耗材"
@@ -2512,12 +2680,8 @@ def test_item_detail_removing_merged_payment_keeps_collection_but_updates_submis
     try:
         window.navigation.setCurrentRow(2)
         window.all_items_table.cellDoubleClicked.emit(0, 0)
-        merged_card = next(
-            card
-            for card in _attachment_cards(window, requirement_index=1)
-            if "\u5408\u5e76\u63d0\u4ea4\u6587\u4ef6"
-            in card.findChild(QLabel, "attachmentFilename").toolTip()
-        )
+        merged_card = window.merged_payment_section.findChild(QFrame, "attachmentCard")
+        assert merged_card is not None
         actions = merged_card.findChild(QWidget, "attachmentActions")
         assert actions is not None
         next(button for button in actions.findChildren(QPushButton) if button.text() == "\u5220\u9664").click()
@@ -2808,11 +2972,8 @@ def test_item_detail_derived_png_shows_thumbnail(tmp_path) -> None:
     try:
         window.navigation.setCurrentRow(2)
         window.all_items_table.cellDoubleClicked.emit(0, 0)
-        derived_card = next(
-            card
-            for card in _attachment_cards(window, requirement_index=1)
-            if "合并提交文件" in card.findChild(QLabel, "attachmentFilename").toolTip()
-        )
+        derived_card = window.merged_payment_section.findChild(QFrame, "attachmentCard")
+        assert derived_card is not None
         assert derived_card.findChild(QPushButton, "attachmentThumbnail") is not None
     finally:
         window.close()
@@ -2999,18 +3160,8 @@ def test_payment_merge_section_delete_refreshes_submission_readiness(
         assert window.item_detail_submission_count_label.text() == "3 / 3"
         assert window.item_detail_submission_readiness_label.text() == "可提交"
 
-        # 删除入口只在材料卡片里：凭证区只做预览，不提供删除。
-        assert not [
-            button
-            for button in window.merged_payment_section.findChildren(QPushButton)
-            if button.text() == "删除"
-        ]
-        derived_card = next(
-            card
-            for card in window.item_detail_materials.findChildren(QFrame, "attachmentCard")
-            if "合并提交文件"
-            in card.findChild(QLabel, "attachmentFilename").toolTip()
-        )
+        derived_card = window.merged_payment_section.findChild(QFrame, "attachmentCard")
+        assert derived_card is not None
         derived_actions = derived_card.findChild(QWidget, "attachmentActions")
         assert derived_actions is not None
         next(

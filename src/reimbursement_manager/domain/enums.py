@@ -17,6 +17,12 @@ class AttachmentHealth(StrEnum):
     MISSING = "missing"
 
 
+class WarehouseReceiptChoice(StrEnum):
+    FOLLOW_TEMPLATE = "template"
+    REQUIRED = "required"
+    EXCLUDED = "excluded"
+
+
 class FileOperationMode(StrEnum):
     """Supported ways to import a source file into managed storage."""
 

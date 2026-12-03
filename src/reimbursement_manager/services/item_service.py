@@ -5,7 +5,7 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from reimbursement_manager.database import DatabaseManager
-from reimbursement_manager.database.models import Item, MaterialRequirement
+from reimbursement_manager.database.models import Item
 from reimbursement_manager.database.repositories import (
     AttachmentRepository,
     BatchRepository,
@@ -13,6 +13,9 @@ from reimbursement_manager.database.repositories import (
     TemplateRepository,
 )
 from reimbursement_manager.domain import ReimbursementStatus
+from reimbursement_manager.domain.enums import WarehouseReceiptChoice
+from reimbursement_manager.domain.pricing import MAX_SQLITE_INTEGER, calculate_total_cents
+from reimbursement_manager.services.material_requirement_service import sync_item_requirements
 from reimbursement_manager.services.template_service import TemplateNotFoundError
 
 if TYPE_CHECKING:
@@ -80,15 +83,27 @@ class ItemService:
         order_number: str | None = None,
         quantity: int = 1,
         unit_price_cents: int | None = None,
-        total_amount_cents: int = 0,
+        total_amount_cents: int | None = None,
         notes: str | None = None,
+        warehouse_receipt_choice: WarehouseReceiptChoice = WarehouseReceiptChoice.FOLLOW_TEMPLATE,
     ) -> Item:
         normalized_name = self._normalize_required_text(name, "name")
         self._validate_positive(sequence_number, "sequence_number")
         self._validate_positive(quantity, "quantity")
-        self._validate_non_negative(total_amount_cents, "total_amount_cents")
         if unit_price_cents is not None:
-            self._validate_non_negative(unit_price_cents, "unit_price_cents")
+            calculated = calculate_total_cents(unit_price_cents, quantity)
+            if total_amount_cents is not None and total_amount_cents != calculated:
+                raise ValueError("总金额必须等于单价乘以数量。")
+            total_amount_cents = calculated
+        else:
+            # Preserve callers that supplied only the total before unit-price entry.
+            total_amount_cents = 0 if total_amount_cents is None else total_amount_cents
+            self._validate_non_negative(total_amount_cents, "total_amount_cents")
+            if max(total_amount_cents, quantity) > MAX_SQLITE_INTEGER:
+                raise ValueError("金额或数量超出可保存范围。")
+            price, remainder = divmod(total_amount_cents, quantity)
+            if remainder == 0:
+                unit_price_cents = price
 
         with self._database.transaction() as session:
             batch_repository = BatchRepository(session)
@@ -96,7 +111,7 @@ class ItemService:
                 raise BatchNotFoundError(batch_id)
 
             template_repository = TemplateRepository(session)
-            template = template_repository.get_by_id_with_materials(template_id)
+            template = template_repository.get_by_id(template_id)
             if template is None:
                 raise TemplateNotFoundError(template_id)
 
@@ -112,6 +127,7 @@ class ItemService:
             item = item_repository.create(
                 Item(
                     batch_id=batch_id,
+                    template_id=template.id,
                     sequence_number=sequence_number,
                     name=normalized_name,
                     purchase_date=purchase_date,
@@ -120,23 +136,78 @@ class ItemService:
                     order_number=self._normalize_optional_text(order_number),
                     quantity=quantity,
                     unit_price_cents=unit_price_cents,
+                    warehouse_receipt_choice=warehouse_receipt_choice,
                     total_amount_cents=total_amount_cents,
                     status=ReimbursementStatus.COLLECTING,
                     notes=self._normalize_optional_text(notes),
                 )
             )
 
-            for template_material in template.materials:
-                item_repository.create_requirement(
-                    MaterialRequirement(
-                        item_id=item.id,
-                        material_type_id=template_material.material_type_id,
-                        required=template_material.required,
-                        sort_order=template_material.sort_order,
-                    )
-                )
-
+            # Read the template after inserting the item, under SQLite's write lock.
+            sync_item_requirements(session, item, template.materials)
             return self._require_loaded_item(item_repository, item.id)
+
+    def assign_template(self, item_id: int, template_id: int) -> None:
+        """Associate a legacy item and apply the selected material list immediately."""
+        with self._database.transaction() as session:
+            item = self._require_loaded_item(ItemRepository(session), item_id)
+            template = TemplateRepository(session).get_by_id_with_materials(template_id)
+            if template is None:
+                raise TemplateNotFoundError(template_id)
+            item.template_id = template.id
+            sync_item_requirements(session, item, template.materials)
+
+    def update_item(
+        self, item_id: int, *, name: str, quantity: int, unit_price_cents: int | None,
+        template_id: int | None, purchase_date: date | None, merchant: str | None,
+        platform: str | None, order_number: str | None, notes: str | None,
+        warehouse_receipt_choice: WarehouseReceiptChoice | None = None,
+    ) -> Item:
+        normalized_name = self._normalize_required_text(name, "name")
+        self._validate_positive(quantity, "quantity")
+        moves: list[ItemStorageRename] = []
+        try:
+            with self._database.transaction() as session:
+                repository = ItemRepository(session)
+                item = self._require_loaded_item(repository, item_id)
+                previous_name = item.name
+                if unit_price_cents is None:
+                    if quantity != item.quantity or item.unit_price_cents is not None:
+                        raise ValueError("请填写单价后再修改数量或金额。")
+                else:
+                    item.total_amount_cents = calculate_total_cents(unit_price_cents, quantity)
+                    item.quantity = quantity
+                    item.unit_price_cents = unit_price_cents
+
+                materials = item.requirements
+                if template_id is not None:
+                    template = TemplateRepository(session).get_by_id_with_materials(template_id)
+                    if template is None:
+                        raise TemplateNotFoundError(template_id)
+                    materials = template.materials
+                if normalized_name != item.name:
+                    if self._attachment_service is not None:
+                        moves = self._attachment_service.rename_item_attachments(session, item, normalized_name)
+                    elif AttachmentRepository(session).list_by_item(item_id):
+                        raise ItemServiceError("附件归档服务不可用，暂时无法为带附件的物品改名。")
+                item.template_id = template_id
+                item.name = normalized_name
+                item.purchase_date = purchase_date
+                item.merchant = self._normalize_optional_text(merchant)
+                item.platform = self._normalize_optional_text(platform)
+                item.order_number = self._normalize_optional_text(order_number)
+                item.notes = self._normalize_optional_text(notes)
+                if warehouse_receipt_choice is not None:
+                    item.warehouse_receipt_choice = warehouse_receipt_choice
+                sync_item_requirements(session, item, materials)
+                updated = self._require_loaded_item(repository, item_id)
+        except Exception as error:
+            if moves and self._attachment_service is not None:
+                self._attachment_service.restore_item_storage_renames(moves, error)
+            raise
+        if self._attachment_service is not None and previous_name != normalized_name:
+            self._attachment_service.remove_item_directory_if_empty(updated, previous_name=previous_name)
+        return updated
 
     def get_item(self, item_id: int) -> Item:
         with self._database.transaction() as session:
@@ -313,10 +384,10 @@ class ItemService:
 
     @staticmethod
     def _validate_positive(value: int, field_name: str) -> None:
-        if value <= 0:
+        if type(value) is not int or value <= 0:
             raise ValueError(f"{field_name} must be greater than zero")
 
     @staticmethod
     def _validate_non_negative(value: int, field_name: str) -> None:
-        if value < 0:
+        if type(value) is not int or value < 0:
             raise ValueError(f"{field_name} must be greater than or equal to zero")

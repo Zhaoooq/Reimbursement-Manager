@@ -40,8 +40,9 @@ def test_initializer_creates_exact_default_catalog(
         ("order_screenshot", "订单截图"),
         ("order_detail", "订单详情"),
         ("other", "其他"),
+        ("warehouse_receipt", "入库单"),
     ]
-    assert len(DEFAULT_MATERIAL_TYPES) == 6
+    assert len(DEFAULT_MATERIAL_TYPES) == 7
     assert all(value.description for value in stored)
 
 
@@ -60,7 +61,7 @@ def test_initializer_is_idempotent_across_transactions(
         row_count = session.scalar(select(func.count()).select_from(MaterialType))
 
     assert second_ids == first_ids
-    assert row_count == 6
+    assert row_count == len(DEFAULT_MATERIAL_TYPES)
 
 
 def test_initializer_preserves_existing_code_customizations(
@@ -82,7 +83,7 @@ def test_initializer_preserves_existing_code_customizations(
 
     with database.transaction() as session:
         row_count = session.scalar(select(func.count()).select_from(MaterialType))
-        assert row_count == 6
+        assert row_count == len(DEFAULT_MATERIAL_TYPES)
 
 
 def test_name_conflict_raises_and_rolls_back_partial_defaults(

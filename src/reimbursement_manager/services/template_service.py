@@ -14,9 +14,11 @@ from reimbursement_manager.database.models import (
     TemplateMaterial,
 )
 from reimbursement_manager.database.repositories import (
+    ItemRepository,
     MaterialTypeRepository,
     TemplateRepository,
 )
+from reimbursement_manager.services.material_requirement_service import sync_item_requirements
 
 
 DEFAULT_TEMPLATE_NAME = "普通购物"
@@ -93,7 +95,8 @@ class TemplateService:
         self._database = database
 
     def create_template(
-        self, name: str, description: str | None = None
+        self, name: str, description: str | None = None, *,
+        materials: dict[str, bool] | None = None,
     ) -> Template:
         normalized_name = self._normalize_required_text(name, "name")
         normalized_description = self._normalize_optional_text(description)
@@ -107,6 +110,8 @@ class TemplateService:
                     description=normalized_description,
                 )
             )
+            if materials is not None:
+                self._replace_materials(session, template.id, materials)
             return self._require_loaded_template(repository, template.id)
 
     def list_templates(self) -> list[Template]:
@@ -168,6 +173,7 @@ class TemplateService:
         *,
         name: str,
         description: str | None = None,
+        materials: dict[str, bool] | None = None,
     ) -> Template:
         normalized_name = self._normalize_required_text(name, "name")
         normalized_description = self._normalize_optional_text(description)
@@ -180,7 +186,39 @@ class TemplateService:
             template.name = normalized_name
             template.description = normalized_description
             repository.update(template)
+            if materials is not None:
+                self._replace_materials(session, template.id, materials)
+                self._sync_items(session, template.id)
             return self._require_loaded_template(repository, template.id)
+
+    @staticmethod
+    def _replace_materials(
+        session: Session, template_id: int, materials: dict[str, bool]
+    ) -> None:
+        repository = TemplateRepository(session)
+        types = {m.code: m.id for m in MaterialTypeRepository(session).list()}
+        current = {m.material_type_id: m for m in repository.list_materials(template_id)}
+        for position, (code, required) in enumerate(materials.items(), start=1):
+            if code not in types:
+                raise MaterialTypeNotFoundError(code)
+            type_id = types[code]
+            material = current.pop(type_id, None)
+            if material is None:
+                repository.create_material(TemplateMaterial(
+                    template_id=template_id, material_type_id=type_id,
+                    required=required, sort_order=position,
+                ))
+            else:
+                material.required = required
+                material.sort_order = position
+        for obsolete in current.values():
+            repository.delete_material(obsolete)
+
+    @staticmethod
+    def _sync_items(session: Session, template_id: int) -> None:
+        materials = TemplateRepository(session).list_materials(template_id)
+        for item in ItemRepository(session).list_by_template_with_requirements(template_id):
+            sync_item_requirements(session, item, materials)
 
     def delete_template(self, template_id: int) -> None:
         with self._database.transaction() as session:
@@ -230,6 +268,7 @@ class TemplateService:
                 )
             )
             template_material.material_type = material_type
+            self._sync_items(session, template_id)
             return template_material
 
     def remove_material(
@@ -250,6 +289,7 @@ class TemplateService:
                     template_id, normalized_code
                 )
             repository.delete_material(template_material)
+            self._sync_items(session, template_id)
 
     def set_material_required(
         self,
@@ -275,6 +315,7 @@ class TemplateService:
             template_material.required = required
             repository.update_material(template_material)
             template_material.material_type = material_type
+            self._sync_items(session, template_id)
             return template_material
 
     def ensure_default_template(self) -> Template:

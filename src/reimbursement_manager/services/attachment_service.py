@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePosixPath
@@ -23,6 +24,7 @@ from reimbursement_manager.services.file_service import FileService
 from reimbursement_manager.services.hash_service import HashService
 from reimbursement_manager.services.item_service import ItemNotFoundError
 from reimbursement_manager.services.naming_service import NamingService
+from reimbursement_manager.services.payment_screenshot_merge_service import MERGED_PAYMENT_MATERIAL_NAME
 from reimbursement_manager.services.storage_path_service import StoragePathService
 
 
@@ -205,7 +207,7 @@ class AttachmentService:
                     sequence_number=item.sequence_number,
                     item_name=item.name,
                     material_name=requirement.material_type.name,
-                    file_index=len(existing_for_material) + 1,
+                    file_index=1 + sum(not entry.is_derived for entry in existing_for_material),
                     extension=extension,
                     existing_names=existing_names,
                 )
@@ -376,13 +378,13 @@ class AttachmentService:
                     move.original_path, operation_error, restore_error
                 ) from operation_error
 
-    def remove_item_directory_if_empty(self, item: Item) -> None:
-        """Remove only an empty managed Item directory after a successful delete."""
+    def remove_item_directory_if_empty(self, item: Item, *, previous_name: str | None = None) -> None:
+        """Remove an empty item directory after a committed deletion or rename."""
         item_directory = self._storage_path_service.get_item_directory(
             batch_name=item.batch.name,
             batch_date=item.batch.created_at.date(),
             sequence_number=item.sequence_number,
-            item_name=item.name,
+            item_name=previous_name if previous_name is not None else item.name,
         )
         try:
             item_directory.rmdir()
@@ -468,6 +470,56 @@ class AttachmentService:
             return moves
         except Exception as operation_error:
             self.restore_item_storage_renames(moves, operation_error)
+            raise
+
+    def rename_item_attachments(
+        self, session: Session, item: Item, new_name: str
+    ) -> list[ItemStorageRename]:
+        """Rename managed files, reserving paths even for currently missing files."""
+        batch_name = item.batch.name
+        batch_date = item.batch.created_at.date()
+        destination_dir = self._storage_path_service.get_item_directory(
+            batch_name=batch_name, batch_date=batch_date,
+            sequence_number=item.sequence_number, item_name=new_name,
+        )
+        records = AttachmentRepository(session).list_by_item(item.id)
+        occupied = {name.casefold() for name in self._file_service.list_file_names(destination_dir)}
+        paths = {
+            row.id: self._storage_path_service.resolve_relative_path(row.relative_path)
+            for row in records
+        }
+        occupied.update(p.name.casefold() for p in paths.values() if p.parent == destination_dir)
+        moves: list[ItemStorageRename] = []
+        indices: Counter[tuple[int, bool]] = Counter()
+        try:
+            for row in records:
+                original = paths[row.id]
+                if original.parent == destination_dir:
+                    occupied.discard(original.name.casefold())
+                group = (row.material_type_id, row.is_derived)
+                indices[group] += 1
+                material_name = MERGED_PAYMENT_MATERIAL_NAME if row.is_derived else row.material_type.name
+                filename = self._naming_service.generate_filename(
+                    sequence_number=item.sequence_number,
+                    item_name=new_name,
+                    material_name=material_name,
+                    file_index=indices[group], extension=row.file_extension, existing_names=occupied,
+                )
+                occupied.add(filename.casefold())
+                relative = self._storage_path_service.get_attachment_relative_path(
+                    batch_name=batch_name, batch_date=batch_date, sequence_number=item.sequence_number,
+                    item_name=new_name, stored_filename=filename,
+                )
+                target = self._storage_path_service.resolve_relative_path(relative)
+                if target != original and self._file_service.file_exists(original):
+                    self._file_service.ensure_directory(target.parent)
+                    self._file_service.move_file(original, target)
+                    moves.append(ItemStorageRename(original, target))
+                row.stored_filename = filename
+                row.relative_path = relative.as_posix()
+            return moves
+        except Exception as error:
+            self.restore_item_storage_renames(moves, error)
             raise
 
     def restore_item_storage_renames(

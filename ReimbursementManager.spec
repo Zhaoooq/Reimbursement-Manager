@@ -57,6 +57,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name="ReimbursementManager",
+    icon=str(SOURCE_ROOT / "reimbursement_manager" / "ui" / "resources" / "icons" / "app.ico"),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

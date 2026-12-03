@@ -25,6 +25,14 @@ class ItemRepository(_Repository[Item]):
         )
         return list(self._session.scalars(statement))
 
+    def list_by_template_with_requirements(self, template_id: int) -> list[Item]:
+        statement = (
+            select(Item)
+            .where(Item.template_id == template_id)
+            .options(selectinload(Item.requirements))
+        )
+        return list(self._session.scalars(statement))
+
     def get_by_batch_and_sequence(
         self, batch_id: int, sequence_number: int
     ) -> Item | None:

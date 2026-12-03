@@ -17,6 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from reimbursement_manager.database.models.base import Base, TimestampMixin
 from reimbursement_manager.database.models.types import persisted_enum
 from reimbursement_manager.domain import ReimbursementStatus
+from reimbursement_manager.domain.enums import WarehouseReceiptChoice
 
 if TYPE_CHECKING:
     from reimbursement_manager.database.models.attachment import Attachment
@@ -51,6 +52,9 @@ class Item(TimestampMixin, Base):
         nullable=False,
         index=True,
     )
+    template_id: Mapped[int | None] = mapped_column(
+        ForeignKey("templates.id", ondelete="SET NULL"), index=True
+    )
     sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     purchase_date: Mapped[date | None] = mapped_column(Date)
@@ -59,6 +63,12 @@ class Item(TimestampMixin, Base):
     order_number: Mapped[str | None] = mapped_column(String(200), index=True)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     unit_price_cents: Mapped[int | None] = mapped_column(Integer)
+    warehouse_receipt_choice: Mapped[WarehouseReceiptChoice] = mapped_column(
+        persisted_enum(WarehouseReceiptChoice, name="warehouse_receipt_choice"),
+        nullable=False,
+        default=WarehouseReceiptChoice.FOLLOW_TEMPLATE,
+        server_default=WarehouseReceiptChoice.FOLLOW_TEMPLATE.value,
+    )
     total_amount_cents: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0
     )

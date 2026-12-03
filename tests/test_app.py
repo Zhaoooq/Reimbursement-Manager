@@ -127,7 +127,7 @@ def test_packaged_first_start_initializes_database_and_default_data_idempotently
     database = DatabaseManager.from_sqlite_path(settings.database_path)
     try:
         with database.transaction() as session:
-            assert session.scalar(text("SELECT COUNT(*) FROM material_types")) == 6
+            assert session.scalar(text("SELECT COUNT(*) FROM material_types")) == 7
             assert session.scalar(
                 text("SELECT COUNT(*) FROM templates WHERE name = '普通购物'")
             ) == 1
