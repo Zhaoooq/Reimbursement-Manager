@@ -36,6 +36,7 @@ def build_readme(version: str = __version__) -> str:
 
 如何启动
 双击 ReimbursementManager.exe 即可启动。
+再次双击会唤回已打开的窗口。
 不需要安装 Python、VS Code 或开发环境。
 
 软件数据库
@@ -56,7 +57,7 @@ def build_readme(version: str = __version__) -> str:
 恢复数据库会替换当前数据库；系统会在恢复前自动备份当前数据库。恢复不会恢复图片、PDF 等附件文件。
 
 自动更新
-在“设置 → 应用更新”中检查新版本。
+启动后会自动检查新版本。收到提醒时可选择“立即更新”或“稍后”，也可在“设置 → 应用更新”中手动检查。
 更新会下载完整程序包，并在重启后替换程序目录；数据库与报销附件不受影响。
 
 Portable 说明

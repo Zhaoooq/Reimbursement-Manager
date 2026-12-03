@@ -34,6 +34,8 @@ GITHUB_REPOSITORY = "Reimbursement-Manager"
 LATEST_RELEASE_URL = (
     f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPOSITORY}/releases/latest"
 )
+RELEASES_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPOSITORY}/releases"
+LATEST_RELEASE_PAGE = f"{RELEASES_URL}/latest"
 PLATFORM_SUFFIX = "win64"
 EXECUTABLE_NAME = "ReimbursementManager.exe"
 USER_AGENT = "ReimbursementManager-Updater"
@@ -51,6 +53,10 @@ class UpdateError(RuntimeError):
 
 class UpdateUnavailableError(UpdateError):
     """Raised when the release feed or the download cannot be reached."""
+
+
+class _ReleaseAccessError(UpdateUnavailableError):
+    """The GitHub API refused access, but the public release page may work."""
 
 
 class UpdateArchiveError(UpdateError):
@@ -161,7 +167,16 @@ class UpdateService:
 
     def check_for_update(self, current_version: str) -> UpdateInfo | None:
         """Return the available upgrade, or ``None`` when already current."""
-        release = self._fetch_latest_release()
+        try:
+            release = self._fetch_latest_release()
+        except _ReleaseAccessError as error:
+            if self._release_url != LATEST_RELEASE_URL:
+                raise
+            logger.info("Checking the public release page after API error: %s", error)
+            try:
+                return self._check_release_page(current_version)
+            except UpdateError as fallback_error:
+                raise UpdateUnavailableError(f"{error} 备用检查失败：{fallback_error}") from fallback_error
         if not release:
             return None
 
@@ -192,6 +207,43 @@ class UpdateService:
             sha256=_asset_sha256(asset),
         )
 
+    def _check_release_page(self, current_version: str) -> UpdateInfo | None:
+        """Resolve GitHub's latest stable tag and use its version-specific checksum."""
+        headers = {"User-Agent": USER_AGENT}
+        request = urllib.request.Request(LATEST_RELEASE_PAGE, headers=headers, method="HEAD")
+        try:
+            with self._opener(request, timeout=self._timeout) as response:
+                page_url = response.geturl()
+            prefix = f"{RELEASES_URL}/tag/"
+            tag = page_url.removeprefix(prefix)
+            if not page_url.startswith(prefix) or not _VERSION_PATTERN.fullmatch(tag):
+                raise UpdateError("官方发布页没有返回有效的版本号。")
+            if not is_newer(tag, current_version):
+                return None
+
+            version = normalize_tag(tag)
+            asset_name = f"ReimbursementManager-{version}-{PLATFORM_SUFFIX}.zip"
+            download_url = f"{RELEASES_URL}/download/{tag}/{asset_name}"
+            checksum_request = urllib.request.Request(f"{download_url}.sha256", headers=headers)
+            with self._opener(checksum_request, timeout=self._timeout) as response:
+                checksum = response.read(256).strip()
+            if not re.fullmatch(rb"[0-9a-fA-F]{64}", checksum):
+                raise UpdateError("发布包的 SHA-256 校验文件格式无效。")
+        except urllib.error.HTTPError as error:
+            raise UpdateUnavailableError(f"无法读取官方发布信息（HTTP {error.code}）。") from error
+        except OSError as error:
+            raise UpdateUnavailableError(_describe_connection_error(error)) from error
+
+        return UpdateInfo(
+            version=version,
+            tag=tag,
+            notes=f"[查看 v{version} 的更新说明]({page_url})",
+            asset_name=asset_name,
+            download_url=download_url,
+            size=0,
+            sha256=checksum.decode("ascii").lower(),
+        )
+
     def download(
         self,
         info: UpdateInfo,
@@ -210,6 +262,8 @@ class UpdateService:
         )
         try:
             with self._opener(request, timeout=self._timeout) as response:
+                length = response.headers.get("Content-Length", "")
+                total = info.size or (int(length) if length.isdecimal() else 0)
                 with partial.open("wb") as handle:
                     while True:
                         chunk = response.read(DOWNLOAD_CHUNK_SIZE)
@@ -219,7 +273,7 @@ class UpdateService:
                         digest.update(chunk)
                         received += len(chunk)
                         if progress is not None:
-                            progress(received, info.size or received)
+                            progress(received, total)
         except (urllib.error.URLError, OSError) as error:
             partial.unlink(missing_ok=True)
             raise UpdateUnavailableError(_describe_connection_error(error)) from error
@@ -280,9 +334,11 @@ class UpdateService:
                 # No release published yet is not an error condition.
                 return {}
             if error.code in (403, 429):
-                raise UpdateUnavailableError(
-                    "更新服务请求过于频繁，请稍后再试。"
-                ) from error
+                if error.code == 429 or error.headers and (
+                    error.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in error.headers
+                ):
+                    raise _ReleaseAccessError(f"更新服务请求过于频繁（HTTP {error.code}）。") from error
+                raise _ReleaseAccessError("更新接口拒绝访问（HTTP 403）。") from error
             raise UpdateUnavailableError(
                 f"更新服务器返回错误（HTTP {error.code}）。"
             ) from error

@@ -3,6 +3,7 @@ from PySide6.QtWidgets import QApplication
 from pathlib import Path
 import sqlite3
 
+from pytest import MonkeyPatch
 import reimbursement_manager.app as application
 from reimbursement_manager.app import initialize_runtime_database, main
 from reimbursement_manager.config import AppPaths
@@ -12,7 +13,8 @@ from reimbursement_manager.services.restore_service import RestoreService
 from sqlalchemy import text
 
 
-def test_main_returns_success(tmp_path):
+def test_main_returns_success(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "runtime"))
     assert main(project_root=tmp_path, run_event_loop=False) == 0
     assert (tmp_path / "data" / "app.db").exists()
     assert QApplication.instance().font().family() == "Microsoft YaHei UI"

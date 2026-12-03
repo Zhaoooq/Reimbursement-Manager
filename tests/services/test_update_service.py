@@ -12,6 +12,9 @@ import zipfile
 import pytest
 
 from reimbursement_manager.services.update_service import (
+    LATEST_RELEASE_PAGE,
+    LATEST_RELEASE_URL,
+    RELEASES_URL,
     UpdateArchiveError,
     UpdateError,
     UpdateService,
@@ -25,8 +28,13 @@ from reimbursement_manager.services.update_service import (
 class _FakeResponse:
     """Minimal stand-in for the object returned by ``urlopen``."""
 
-    def __init__(self, payload: bytes) -> None:
+    def __init__(self, payload: bytes, url: str = "") -> None:
         self._buffer = io.BytesIO(payload)
+        self._url = url
+        self.headers = {"Content-Length": str(len(payload))}
+
+    def geturl(self) -> str:
+        return self._url
 
     def __enter__(self) -> "_FakeResponse":
         return self
@@ -41,7 +49,7 @@ class _FakeResponse:
 class _FakeOpener:
     """Serve canned responses and record the requested URLs."""
 
-    def __init__(self, *responses: bytes | Exception) -> None:
+    def __init__(self, *responses: bytes | Exception | _FakeResponse) -> None:
         self._responses = list(responses)
         self.requested_urls: list[str] = []
 
@@ -52,6 +60,8 @@ class _FakeOpener:
         response = self._responses.pop(0)
         if isinstance(response, Exception):
             raise response
+        if isinstance(response, _FakeResponse):
+            return response
         return _FakeResponse(response)
 
 
@@ -173,14 +183,56 @@ def test_check_for_update_treats_a_missing_release_as_up_to_date() -> None:
     assert service.check_for_update("0.2.1") is None
 
 
-def test_check_for_update_reports_rate_limiting_clearly() -> None:
-    limited = urllib.error.HTTPError(
-        "https://example.invalid", 403, "Forbidden", None, None
-    )
-    service = UpdateService(opener=_FakeOpener(limited))
-    with pytest.raises(UpdateUnavailableError) as error:
-        service.check_for_update("0.2.1")
-    assert "频繁" in str(error.value)
+def _http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(LATEST_RELEASE_URL, code, "", None, None)
+
+
+@pytest.mark.parametrize("code", [403, 429])
+def test_blocked_api_uses_official_release_and_verifies_download(code: int, tmp_path: Path) -> None:
+    page = f"{RELEASES_URL}/tag/v0.2.8"
+    archive = _zip_bytes(("ReimbursementManager.exe", b"MZ"))
+    checksum = hashlib.sha256(archive).hexdigest().upper().encode() + b"\r\n"
+    opener = _FakeOpener(_http_error(code), _FakeResponse(b"", page), checksum, archive)
+    service = UpdateService(opener=opener)
+
+    info = service.check_for_update("0.2.7")
+    assert info is not None and info.version == "0.2.8"
+    assert page in info.notes
+    url = f"{RELEASES_URL}/download/v0.2.8/ReimbursementManager-0.2.8-win64.zip"
+    assert opener.requested_urls == [LATEST_RELEASE_URL, LATEST_RELEASE_PAGE, f"{url}.sha256"]
+    progress: list[tuple[int, int]] = []
+    result = service.download(info, tmp_path / info.asset_name, progress=lambda n, t: progress.append((n, t)))
+    assert result.read_bytes() == archive
+    assert opener.requested_urls[-1] == url
+    assert progress[-1] == (len(archive), len(archive))
+
+
+@pytest.mark.parametrize("current", ["0.2.8", "0.2.9"])
+def test_public_page_only_offers_strict_upgrades(current: str) -> None:
+    opener = _FakeOpener(_http_error(429), _FakeResponse(b"", f"{RELEASES_URL}/tag/v0.2.8"))
+    assert UpdateService(opener=opener).check_for_update(current) is None
+    assert opener.requested_urls == [LATEST_RELEASE_URL, LATEST_RELEASE_PAGE]
+
+
+@pytest.mark.parametrize("checksum", [b"invalid", _http_error(404)])
+def test_public_page_requires_the_release_checksum(checksum: bytes | Exception) -> None:
+    opener = _FakeOpener(_http_error(429), _FakeResponse(b"", f"{RELEASES_URL}/tag/v0.2.8"), checksum)
+    with pytest.raises(UpdateUnavailableError, match="备用检查失败"):
+        UpdateService(opener=opener).check_for_update("0.2.7")
+
+
+@pytest.mark.parametrize("page", ["https://example.invalid/tag/v7", f"{RELEASES_URL}/tag/unknown"])
+def test_public_page_rejects_unexpected_redirects(page: str) -> None:
+    opener = _FakeOpener(_http_error(403), _FakeResponse(b"", page))
+    with pytest.raises(UpdateUnavailableError, match="有效的版本号"):
+        UpdateService(opener=opener).check_for_update("0.2.7")
+
+
+@pytest.mark.parametrize(("code", "reason"), [(403, "拒绝访问"), (429, "过于频繁")])
+def test_unreachable_release_page_preserves_api_error(code: int, reason: str) -> None:
+    service = UpdateService(opener=_FakeOpener(_http_error(code), _http_error(503)))
+    with pytest.raises(UpdateUnavailableError, match=f"{reason}.*503"):
+        service.check_for_update("0.2.7")
 
 
 def test_check_for_update_reports_an_unreachable_server() -> None:

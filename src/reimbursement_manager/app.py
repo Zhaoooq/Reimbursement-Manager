@@ -2,6 +2,7 @@ from pathlib import Path
 import logging
 import sys
 
+from PySide6.QtCore import QFileSystemWatcher
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -29,6 +30,12 @@ from reimbursement_manager.services import (
 )
 from reimbursement_manager.services.backup_service import BackupService
 from reimbursement_manager.ui.icons import icon_directory
+from reimbursement_manager.ui.single_instance import (
+    InstanceStartupError,
+    activate_window,
+    instance_directory,
+    single_instance,
+)
 from reimbursement_manager.ui.ui_trace import install_trace
 from reimbursement_manager.ui.windows import MainWindow
 from reimbursement_manager.ui.windows.update_dialog import UpdateContext
@@ -135,6 +142,25 @@ def main(
         # Installing an update must not touch the database or start Qt.
         return updater.run_from_command_line(arguments)
 
+    application = QApplication.instance() or QApplication([])
+    try:
+        with single_instance(instance_directory()) as watcher:
+            if watcher is None:
+                return 0
+            return _run_window(application, watcher, project_root, frozen, run_event_loop)
+    except InstanceStartupError as error:
+        logger.exception("Single-instance startup failed")
+        QMessageBox.critical(None, "无法启动报销材料管理器", str(error))
+        return 1
+
+
+def _run_window(
+    application: QApplication,
+    watcher: QFileSystemWatcher,
+    project_root: Path | None,
+    frozen: bool | None,
+    run_event_loop: bool,
+) -> int:
     settings, _legacy_migration_result = initialize_runtime_database(
         project_root, frozen=frozen
     )
@@ -156,7 +182,6 @@ def main(
         submission_readiness_service,
     )
 
-    application = QApplication.instance() or QApplication([])
     application.setWindowIcon(QIcon(str(icon_directory() / "app.ico")))
     install_trace(application)
     application.setFont(QFont("Microsoft YaHei UI", 9))
@@ -193,6 +218,7 @@ def main(
     try:
         if not run_event_loop:
             return 0
+        watcher.fileChanged.connect(lambda _path: activate_window(window))
         window.show()
         report_previous_update(window)
         return application.exec()
