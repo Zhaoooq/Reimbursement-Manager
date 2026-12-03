@@ -21,7 +21,7 @@ from reimbursement_manager.services.restore_service import (
 )
 
 
-HEAD_REVISION = "20261203_0004"
+HEAD_REVISION = "20261203_0005"
 
 
 def make_settings(tmp_path: Path) -> AppSettings:

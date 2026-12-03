@@ -3071,10 +3071,11 @@ def test_payment_merge_section_shows_latest_source_thumbnails_and_empty_result(
         assert order_card.findChild(QPushButton, "attachmentThumbnail") is not None
         assert payment_card.findChild(QPushButton, "attachmentThumbnail") is not None
         assert payment_card.findChild(QLabel, "mergedPaymentSourceFilename").text() == latest.stored_filename
+        assert payment_card.findChild(QLabel, "mergedPaymentSourceTitle").text() == "支付截图（2 张）"
         assert window.merged_payment_section.findChild(QLabel, "mergedPaymentSectionTitle").text() == "支付凭证"
         assert window.merged_payment_section.findChild(QLabel, "mergedPaymentSectionDescription").text() == "订单截图与支付截图将合并为最终提交用的支付截图"
         assert window.merged_payment_section.findChild(QLabel, "mergedPaymentEmpty").text() == "尚未生成合并支付截图"
-        assert window.generate_merged_payment_screenshot_button.text() == "生成支付截图"
+        assert window.generate_merged_payment_screenshot_button.text() == "多图拼接…"
     finally:
         window.close()
         database.dispose()

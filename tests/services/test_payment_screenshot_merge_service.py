@@ -9,12 +9,14 @@ from PySide6.QtGui import QColor, QImage
 from reimbursement_manager.database import DatabaseManager
 from reimbursement_manager.database.models import Base
 from reimbursement_manager.database.repositories import MaterialTypeRepository
+from reimbursement_manager.domain.payment_merge import MergeGroup
 from reimbursement_manager.services import (
     AttachmentService,
     CompletenessService,
     ImageMergeService,
     ItemService,
     PaymentScreenshotMergeService,
+    PaymentScreenshotMergeError,
     RequiredScreenshotMissingError,
     StoragePathService,
     TemplateService,
@@ -163,7 +165,7 @@ def test_generation_requires_both_source_screenshots(
         PaymentScreenshotMergeService(database, storage).generate(item_id)
 
 
-def test_generation_uses_most_recent_valid_image_attachment(
+def test_generation_stacks_all_orders_in_upload_order(
     database: DatabaseManager, tmp_path: Path
 ) -> None:
     item_id, material_ids = make_item(database)
@@ -191,7 +193,11 @@ def test_generation_uses_most_recent_valid_image_attachment(
     merged = PaymentScreenshotMergeService(database, storage).generate(item_id)
     output = QImage(str(storage.resolve_relative_path(merged.relative_path)))
 
-    assert output.pixelColor(0, 0) == QColor("green")
+    assert (output.width(), output.height()) == (4, 4)
+    assert output.pixelColor(0, 0) == QColor("red")
+    assert output.pixelColor(0, 2) == QColor("green")
+    assert output.pixelColor(2, 0) == QColor("blue")
+    assert output.pixelColor(2, 2) == QColor("white")
 
 
 def test_pdf_source_reports_clear_error_without_crashing(
@@ -217,3 +223,38 @@ def test_pdf_source_reports_clear_error_without_crashing(
 
     with pytest.raises(UnsupportedMergeSourceError, match="JPG/PNG"):
         PaymentScreenshotMergeService(database, storage).generate(item_id)
+
+
+def test_invalid_groups_or_late_failure_preserve_previous_plan_and_files(
+    database: DatabaseManager, tmp_path: Path
+) -> None:
+    item_id, materials = make_item(database)
+    storage = StoragePathService(tmp_path / "archive")
+    attachments = AttachmentService(database, storage)
+    for code, color in (("order_screenshot", "red"), ("payment_screenshot", "blue"),
+                        ("order_screenshot", "yellow"), ("payment_screenshot", "green")):
+        add_image(attachments, item_id=item_id, material_type_id=materials[code],
+                  path=write_image(tmp_path / f"{color}.png", width=3, height=4, color=color))
+    merge = PaymentScreenshotMergeService(database, storage)
+    inputs = merge.get_inputs(item_id)
+    combined = inputs.combined_group()
+    existing = merge.generate_groups(item_id, [combined])[0]
+    before = set(storage.archive_root.rglob("*.png"))
+    with pytest.raises(PaymentScreenshotMergeError, match="确认"):
+        merge.generate(item_id)
+    for invalid in (
+        [], [MergeGroup((), combined.payments)], [combined, combined],
+        [MergeGroup((existing.sha256,), combined.payments)],
+        [MergeGroup(combined.payments, combined.orders)],
+        [MergeGroup(combined.orders[:1], combined.payments)],
+    ):
+        with pytest.raises(PaymentScreenshotMergeError):
+            merge.generate_groups(item_id, invalid)
+    inputs.payments[1].path.write_bytes(b"invalid image")
+    groups = [MergeGroup((o.sha256,), (p.sha256,)) for o, p in zip(inputs.orders, inputs.payments)]
+    with pytest.raises(PaymentScreenshotMergeError, match="无法读取"):
+        merge.generate_groups(item_id, groups)
+    assert set(storage.archive_root.rglob("*.png")) == before
+    assert merge.get_inputs(item_id).saved_groups == (combined,)
+    derived = [a for a in attachments.list_attachments(item_id) if a.is_derived]
+    assert [a.id for a in derived] == [existing.id]

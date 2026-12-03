@@ -8,6 +8,7 @@ from sqlalchemy import (
     Date,
     ForeignKey,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -78,6 +79,7 @@ class Item(TimestampMixin, Base):
         default=ReimbursementStatus.COLLECTING,
     )
     notes: Mapped[str | None] = mapped_column(Text)
+    payment_merge_plan: Mapped[list[dict[str, list[str]]] | None] = mapped_column(JSON)
 
     batch: Mapped[ReimbursementBatch] = relationship(back_populates="items")
     requirements: Mapped[list[MaterialRequirement]] = relationship(

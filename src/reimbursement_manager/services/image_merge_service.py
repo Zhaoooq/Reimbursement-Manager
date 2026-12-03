@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QImage, QImageReader, QPainter
 
 
 class ImageMergeError(ValueError):
@@ -19,36 +21,65 @@ class ImageMergeService:
         payment_image_path: Path,
         output_path: Path,
     ) -> Path:
-        order_image = self._load_image(Path(order_image_path))
-        payment_image = self._load_image(Path(payment_image_path))
+        return self.merge_columns([order_image_path], [payment_image_path], output_path)
+
+    def merge_columns(
+        self, orders: Sequence[Path], payments: Sequence[Path], output_path: Path
+    ) -> Path:
+        merged = self.render_columns(orders, payments)
         output = Path(output_path)
         output.parent.mkdir(parents=True, exist_ok=True)
-
-        merged = QImage(
-            order_image.width() + payment_image.width(),
-            max(order_image.height(), payment_image.height()),
-            QImage.Format.Format_ARGB32,
-        )
-        merged.fill("white")
-        painter = QPainter(merged)
-        try:
-            painter.drawImage(0, 0, order_image)
-            painter.drawImage(order_image.width(), 0, payment_image)
-        finally:
-            painter.end()
-
-        # The visual pixels remain identical, while the output name keeps
-        # repeated user-requested generations distinct under SHA256 tracking.
+        # Distinguish repeated generations under the per-item SHA256 constraint.
         merged.setText("reimbursement_manager_output", output.name)
         if not merged.save(str(output), "PNG"):
-            raise ImageMergeError(f"Unable to write merged PNG: {output}")
+            raise ImageMergeError(f"无法保存拼图：{output.name}")
         return output
 
     @staticmethod
-    def _load_image(path: Path) -> QImage:
-        image = QImage(str(path))
-        if image.isNull():
-            raise ImageMergeError(
-                f"Current attachment is not a readable JPG/PNG image: {path.name}"
-            )
-        return image
+    def render_columns(
+        orders: Sequence[Path], payments: Sequence[Path], preview_size: QSize | None = None
+    ) -> QImage:
+        if not orders or not payments:
+            raise ImageMergeError("每组至少需要一张订单截图和一张支付截图。")
+        columns = (orders, payments)
+        widths: list[int] = []
+        heights: list[int] = []
+        for paths in columns:
+            width = height = 0
+            for path in paths:
+                size = QImageReader(str(path)).size()
+                if size.isEmpty():
+                    raise ImageMergeError(f"无法读取图片：{path.name}")
+                width = max(width, size.width())
+                height += size.height()
+            widths.append(width)
+            heights.append(height)
+        # Bound the output allocation and stay within Qt's raster paint coordinates.
+        width, height = sum(widths), max(heights)
+        if max(width, height) > 32767 or width * height > 64_000_000:
+            raise ImageMergeError("本组拼图尺寸过大，请拆分为较小的组。")
+        scale = min(1.0, preview_size.width() / width, preview_size.height() / height) if preview_size else 1.0
+
+        merged = QImage(max(1, round(width * scale)), max(1, round(height * scale)), QImage.Format.Format_ARGB32)
+        if merged.isNull():
+            raise ImageMergeError("创建拼图时内存不足，请减少本组图片数量。")
+        merged.fill("white")
+        painter = QPainter(merged)
+        try:
+            for x, paths in zip((0, widths[0]), columns):
+                y = 0
+                for path in paths:
+                    reader = QImageReader(str(path))
+                    size = reader.size()
+                    if scale < 1:
+                        reader.setScaledSize(QSize(max(1, round(size.width() * scale)),
+                                                   max(1, round(size.height() * scale))))
+                    image = reader.read()
+                    if image.isNull():
+                        raise ImageMergeError(f"无法读取 JPG/PNG 图片：{path.name}")
+                    painter.drawImage(round(x * scale), round(y * scale), image)
+                    y += size.height()
+        finally:
+            painter.end()
+
+        return merged

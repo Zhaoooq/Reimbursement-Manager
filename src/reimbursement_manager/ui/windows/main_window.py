@@ -61,7 +61,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from reimbursement_manager.database.models import Attachment, Item, MaterialType, Template
 from reimbursement_manager.database.seed import WAREHOUSE_RECEIPT
-from reimbursement_manager.domain import ReimbursementStatus, display_status
+from reimbursement_manager.domain import AttachmentHealth, ReimbursementStatus, display_status
 from reimbursement_manager.domain.enums import WarehouseReceiptChoice
 from reimbursement_manager.domain.pricing import (
     MAX_SQLITE_INTEGER, WAREHOUSE_RECEIPT_REMINDER_CENTS, calculate_total_cents,
@@ -114,8 +114,9 @@ from reimbursement_manager.services import (
 )
 from reimbursement_manager.services.payment_screenshot_merge_service import (
     PAYMENT_SCREENSHOT_CODE,
-    is_merged_payment_screenshot,
+    current_payment_results,
 )
+from reimbursement_manager.ui.windows.payment_merge_dialog import PaymentMergeDialog
 from reimbursement_manager.ui.windows.update_dialog import UpdateContext, UpdateSection
 from reimbursement_manager.version import __version__
 
@@ -2915,10 +2916,10 @@ class MainWindow(QMainWindow):
         description.setWordWrap(True)
         self.merged_payment_section_layout.addWidget(description)
 
-        order_attachment = self._latest_usable_merge_source(
+        order_sources = self._usable_merge_sources(
             attachments_by_material.get(order_id, []) if order_id is not None else []
         )
-        payment_attachment = self._latest_usable_merge_source(
+        payment_sources = self._usable_merge_sources(
             attachments_by_material.get(payment_id, []) if payment_id is not None else []
         )
 
@@ -2930,7 +2931,7 @@ class MainWindow(QMainWindow):
             self._build_merge_source_card(
                 "订单截图",
                 attachments_by_material.get(order_id, []) if order_id is not None else [],
-                order_attachment,
+                order_sources,
                 "mergeOrderSource",
             ),
             1,
@@ -2944,7 +2945,7 @@ class MainWindow(QMainWindow):
             self._build_merge_source_card(
                 "支付截图",
                 attachments_by_material.get(payment_id, []) if payment_id is not None else [],
-                payment_attachment,
+                payment_sources,
                 "mergePaymentSource",
             ),
             1,
@@ -2955,7 +2956,8 @@ class MainWindow(QMainWindow):
         arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
         source_layout.addWidget(arrow)
 
-        latest_result = self._latest_usable_merged_payment(merged_payments, payment_id)
+        assert payment_id is not None
+        current_results = current_payment_results(item.payment_merge_plan, merged_payments, payment_id)
         result = QFrame()
         result.setObjectName("mergedPaymentResult")
         result_layout = QVBoxLayout(result)
@@ -2964,22 +2966,26 @@ class MainWindow(QMainWindow):
         result_title = QLabel("合并支付截图")
         result_title.setObjectName("mergedPaymentResultTitle")
         result_layout.addWidget(result_title)
-        if latest_result is None:
-            result_layout.addWidget(self._build_merge_placeholder())
-            empty = QLabel("合并图文件缺失" if merged_payments else "尚未生成合并支付截图")
-            empty.setObjectName("mergedPaymentEmpty")
-            result_layout.addWidget(empty, 0, Qt.AlignmentFlag.AlignLeft)
-        else:
-            result_layout.addWidget(self._build_attachment_card(latest_result, inline=True))
+        for index, entry in enumerate(current_results, 1):
+            if len(current_results) > 1:
+                result_layout.addWidget(QLabel(f"第 {index} 组"))
+            if entry is None:
+                result_layout.addWidget(self._build_merge_placeholder())
+                empty = QLabel("合并图文件缺失" if merged_payments else "尚未生成合并支付截图")
+                empty.setObjectName("mergedPaymentEmpty")
+                result_layout.addWidget(empty, 0, Qt.AlignmentFlag.AlignLeft)
+            else:
+                result_layout.addWidget(self._build_attachment_card(entry, inline=True))
         result_layout.addStretch()
         source_layout.addWidget(result, 1, Qt.AlignmentFlag.AlignTop)
         self.merged_payment_section_layout.addLayout(source_layout)
 
         action_row = QHBoxLayout()
         action_row.setSpacing(12)
-        self.generate_merged_payment_screenshot_button = QPushButton(
-            "重新生成" if latest_result is not None else "生成支付截图"
-        )
+        action = "重新生成" if any(current_results) else "生成支付截图"
+        if len(order_sources) > 1 or len(payment_sources) > 1:
+            action = "多图拼接…"
+        self.generate_merged_payment_screenshot_button = QPushButton(action)
         # 页面唯一的实心主操作是状态条里的工作流按钮，这里用强调色即可。
         self.generate_merged_payment_screenshot_button.setObjectName("primaryButton")
         self.generate_merged_payment_screenshot_button.setProperty("quiet", "true")
@@ -3003,11 +3009,11 @@ class MainWindow(QMainWindow):
             Qt.AlignmentFlag.AlignLeft,
         )
         merge_hint = ""
-        if order_attachment is None and payment_attachment is None:
+        if not order_sources and not payment_sources:
             merge_hint = "先上传订单截图与支付截图。"
-        elif order_attachment is None:
+        elif not order_sources:
             merge_hint = "还缺订单截图。"
-        elif payment_attachment is None:
+        elif not payment_sources:
             merge_hint = "还缺支付截图。"
         if merge_hint:
             self.merged_payment_hint_label = QLabel(merge_hint)
@@ -3017,9 +3023,10 @@ class MainWindow(QMainWindow):
             )
         action_row.addStretch()
         self.merged_payment_section_layout.addLayout(action_row)
+        current_ids = {entry.id for entry in current_results if entry is not None}
         other_results = [
             entry for entry in reversed(merged_payments)
-            if latest_result is None or entry.id != latest_result.id
+            if entry.id not in current_ids
         ]
         if other_results:
             history_title = QLabel("其他合并结果")
@@ -3051,21 +3058,19 @@ class MainWindow(QMainWindow):
                 widget.setParent(None)
                 widget.deleteLater()
 
-    def _latest_usable_merge_source(
+    def _usable_merge_sources(
         self, attachments: list[Attachment]
-    ) -> Attachment | None:
-        for attachment in reversed(attachments):
-            if attachment.file_extension.lower() not in _IMAGE_ATTACHMENT_EXTENSIONS:
-                continue
-            if self._get_attachment_display_path(attachment.id) is not None:
-                return attachment
-        return None
+    ) -> list[Attachment]:
+        return [
+            a for a in attachments if a.file_extension.lower() in _IMAGE_ATTACHMENT_EXTENSIONS
+            and a.health is AttachmentHealth.OK
+        ]
 
     def _build_merge_source_card(
         self,
         title: str,
         attachments: list[Attachment],
-        selected_attachment: Attachment | None,
+        sources: list[Attachment],
         object_name: str,
     ) -> QFrame:
         card = QFrame()
@@ -3073,18 +3078,16 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(card)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        heading = QLabel(title)
+        heading = QLabel(f"{title}（{len(sources)} 张）" if len(sources) > 1 else title)
         heading.setObjectName("mergedPaymentSourceTitle")
         layout.addWidget(heading)
-        if selected_attachment is not None:
+        if sources:
+            selected_attachment = sources[-1]
             path = self._get_attachment_display_path(selected_attachment.id)
-            assert path is not None
-            self._add_image_thumbnail(
-                layout,
-                selected_attachment.id,
-                path,
-                selected_attachment.stored_filename,
-            )
+            if path is not None:
+                self._add_image_thumbnail(
+                    layout, selected_attachment.id, path, selected_attachment.stored_filename
+                )
             filename = ElidedLabel(
                 selected_attachment.stored_filename,
                 elide_mode=Qt.TextElideMode.ElideMiddle,
@@ -3110,21 +3113,6 @@ class MainWindow(QMainWindow):
             layout.addWidget(filename)
         layout.addStretch()
         return card
-
-    def _latest_usable_merged_payment(
-        self, attachments: list[Attachment], payment_material_type_id: int | None
-    ) -> Attachment | None:
-        if payment_material_type_id is None:
-            return None
-        for attachment in reversed(attachments):
-            if (
-                is_merged_payment_screenshot(
-                    attachment, payment_material_type_id=payment_material_type_id
-                )
-                and self._get_attachment_display_path(attachment.id) is not None
-            ):
-                return attachment
-        return None
 
     def _build_material_section(
         self,
@@ -3559,9 +3547,16 @@ class MainWindow(QMainWindow):
         ):
             return
         try:
-            self._payment_screenshot_merge_service.generate(
-                self._current_item_detail_id
-            )
+            service = self._payment_screenshot_merge_service
+            inputs = service.get_inputs(self._current_item_detail_id)
+            if len(inputs.orders) == len(inputs.payments) == 1 and len(inputs.saved_groups) <= 1:
+                groups = [inputs.combined_group()]
+            else:
+                dialog = PaymentMergeDialog(inputs, self)
+                if dialog.exec() != QDialog.DialogCode.Accepted:
+                    return
+                groups = dialog.selected_groups()
+            service.generate_groups(self._current_item_detail_id, groups)
             self._populate_item_detail(self._current_item_detail_id)
         except PaymentScreenshotMergeError as error:
             QMessageBox.warning(self, "无法生成合并支付截图", str(error))

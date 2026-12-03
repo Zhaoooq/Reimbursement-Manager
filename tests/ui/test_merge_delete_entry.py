@@ -8,6 +8,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QColor, QImage
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -32,6 +33,7 @@ from reimbursement_manager.services import (
 )
 from reimbursement_manager.ui.windows import MainWindow
 from reimbursement_manager.ui.windows import main_window
+from reimbursement_manager.ui.windows.payment_merge_dialog import PaymentMergeDialog
 
 
 def _detail_window(
@@ -82,6 +84,48 @@ def _button_texts(widget: QWidget) -> list[str]:
     actions = widget.findChild(QWidget, "attachmentActions")
     assert actions is not None
     return [button.text() for button in actions.findChildren(QPushButton)]
+
+
+def test_multi_image_entry_previews_reorders_and_restores_groups(tmp_path: Path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    window, database, attachments, merge, item_id = _detail_window(tmp_path)
+    try:
+        for original, color in zip(attachments.list_attachments(item_id), ("yellow", "red")):
+            path = tmp_path / f"{color}.png"
+            image = QImage(24, 16, QImage.Format.Format_RGB32)
+            image.fill(QColor(color))
+            assert image.save(str(path))
+            attachments.add_attachment(item_id=item_id, material_type_id=original.material_type_id,
+                                       source_path=path)
+        window._populate_item_detail(item_id)
+        inputs = merge.get_inputs(item_id)
+        def configure(dialog: PaymentMergeDialog) -> int:
+            assert dialog.selected_groups() == [inputs.combined_group()]
+            dialog.pair()
+            first, second = [columns[1] for columns in dialog.columns]
+            first.setCurrentRow(0)
+            first.move_current(second, 1)
+            second.setCurrentRow(0)
+            second.move_current(first, 0)
+            assert first.keys() == (inputs.payments[1].sha256,)
+            QTimer.singleShot(0, lambda: app.activeModalWidget().close())
+            dialog._preview(1)
+            dialog.generate_button.click()
+            return dialog.result()
+        monkeypatch.setattr(PaymentMergeDialog, "exec", configure)
+        assert window.generate_merged_payment_screenshot_button.text() == "多图拼接…"
+        window.generate_merged_payment_screenshot_button.click()
+        saved = merge.get_inputs(item_id)
+        assert len(saved.saved_groups) == 2
+        assert saved.saved_groups[0].payments == (inputs.payments[1].sha256,)
+        assert PaymentMergeDialog(saved, window).selected_groups() == list(saved.saved_groups)
+        current = window.merged_payment_section.findChild(QFrame, "mergedPaymentResult")
+        assert len(current.findChildren(QFrame, "attachmentCard")) == 2
+        originals = [a for a in attachments.list_attachments(item_id) if not a.is_derived]
+        assert len(originals) == 4
+    finally:
+        window.close()
+        database.dispose()
 
 
 def test_payment_material_shows_and_counts_only_the_uploaded_original(tmp_path: Path) -> None:

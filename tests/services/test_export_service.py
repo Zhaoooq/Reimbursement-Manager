@@ -2,11 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 from PySide6.QtGui import QColor, QImage
 
 from reimbursement_manager.database import DatabaseManager
+from reimbursement_manager.database.models import Item
+from reimbursement_manager.domain.payment_merge import MergeGroup
 from reimbursement_manager.database.models import Base
 from reimbursement_manager.database.repositories import MaterialTypeRepository
 from reimbursement_manager.domain.enums import WarehouseReceiptChoice
@@ -115,6 +118,67 @@ def test_exports_only_final_submission_materials_and_renames_merge(
     assert not any("订单截图" in name for name in names)
     assert not any("合并" in name for name in names)
     assert all(path.is_file() for path in result.exported_files)
+
+
+def test_regrouping_exports_only_current_groups_and_reports_missing_group(
+    database: DatabaseManager, tmp_path: Path
+) -> None:
+    item_id, attachments, storage = create_collected_item(database, tmp_path)
+    merge = PaymentScreenshotMergeService(database, storage)
+    export = ExportService(database, storage)
+    readiness = SubmissionReadinessService(database, storage)
+    batch_id = ItemService(database).get_item(item_id).batch_id
+    for code, color in (("order_screenshot", "yellow"), ("payment_screenshot", "black")):
+        attachments.add_attachment(
+            item_id=item_id, material_type_id=material_type_id(database, code),
+            source_path=write_image(tmp_path / f"{color}.png", color=color),
+        )
+    inputs = merge.get_inputs(item_id)
+    groups = [MergeGroup((o.sha256,), (p.sha256,)) for o, p in zip(inputs.orders, inputs.payments)]
+    first, old_second = merge.generate_groups(item_id, groups)
+    extra = attachments.add_attachment(
+        item_id=item_id, material_type_id=material_type_id(database, "payment_screenshot"),
+        source_path=write_image(tmp_path / "more.png", color="magenta"),
+    )
+    assert "新增截图待拼接" in readiness.calculate(item_id).missing[0].name
+    groups[1] = MergeGroup(groups[1].orders, (extra.sha256, *groups[1].payments))
+    kept, second = merge.generate_groups(item_id, groups)
+    assert kept.id == first.id and second.id != old_second.id
+    expected = [storage.resolve_relative_path(a.relative_path).read_bytes() for a in (first, second)]
+    image = QImage(str(storage.resolve_relative_path(second.relative_path)))
+    assert image.pixelColor(3, 0) == QColor("magenta")
+    assert image.pixelColor(3, 2) == QColor("black")
+    result = export.export_item(item_id, tmp_path / "item")
+    assert [p.read_bytes() for p in result.exported_files if "支付截图" in p.name] == expected
+    directory = export.export_batch(batch_id, tmp_path / "batch").output_path
+    assert [p.read_bytes() for p in sorted(directory.rglob("*支付截图*.png"))] == expected
+    archive = export.export_batch_zip(batch_id, tmp_path / "zip").output_path
+    with ZipFile(archive) as bundle:
+        assert [bundle.read(n) for n in sorted(bundle.namelist()) if "支付截图" in n] == expected
+
+    storage.resolve_relative_path(second.relative_path).unlink()
+    assert readiness.calculate(item_id).missing[0].name == "合并支付截图（第 2 组）"
+    forced = export.export_batch(batch_id, tmp_path / "forced", force=True)
+    assert len(list(forced.output_path.rglob("*支付截图*.png"))) == 1
+    assert "第 2 组" in forced.report_path.read_text(encoding="utf-8")
+    merge.generate_groups(item_id, [merge.get_inputs(item_id).combined_group()])
+    combined = export.export_item(item_id, tmp_path / "regrouped")
+    assert len([p for p in combined.exported_files if "支付截图" in p.name]) == 1
+
+
+def test_ungrouped_legacy_certificates_still_export_the_latest(
+    database: DatabaseManager, tmp_path: Path
+) -> None:
+    item_id, _, storage, export = make_ready_export_service(database, tmp_path)
+    latest = PaymentScreenshotMergeService(database, storage).generate(item_id)
+    with database.transaction() as session:
+        item = session.get(Item, item_id)
+        item.payment_merge_plan = None
+        for record in item.attachments:
+            record.merge_group_key = None
+    result = export.export_item(item_id, tmp_path / "legacy")
+    certificates = [p.read_bytes() for p in result.exported_files if "支付截图" in p.name]
+    assert certificates == [storage.resolve_relative_path(latest.relative_path).read_bytes()]
 
 
 def test_item_receipt_choice_controls_missing_materials_and_export(

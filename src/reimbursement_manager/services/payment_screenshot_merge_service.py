@@ -1,19 +1,23 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from sqlalchemy.orm import Session
+
 from reimbursement_manager.database import DatabaseManager
-from reimbursement_manager.database.models import Attachment
+from reimbursement_manager.database.models import Attachment, Item
 from reimbursement_manager.database.repositories import (
     AttachmentRepository,
     ItemRepository,
     MaterialTypeRepository,
 )
 from reimbursement_manager.domain import AttachmentHealth
+from reimbursement_manager.domain.payment_merge import MergeGroup
 from reimbursement_manager.services.file_service import FileService
 from reimbursement_manager.services.hash_service import HashService
-from reimbursement_manager.services.image_merge_service import ImageMergeService
+from reimbursement_manager.services.image_merge_service import ImageMergeError, ImageMergeService
 from reimbursement_manager.services.item_service import ItemNotFoundError
 from reimbursement_manager.services.naming_service import NamingService
 from reimbursement_manager.services.storage_path_service import StoragePathService
@@ -56,8 +60,28 @@ class MergeAvailability:
     message: str
 
 
+@dataclass(frozen=True)
+class MergeSource:
+    sha256: str
+    filename: str
+    path: Path
+
+
+@dataclass(frozen=True)
+class MergeInputs:
+    orders: tuple[MergeSource, ...]
+    payments: tuple[MergeSource, ...]
+    saved_groups: tuple[MergeGroup, ...]
+
+    def combined_group(self) -> MergeGroup:
+        return MergeGroup(
+            tuple(source.sha256 for source in self.orders),
+            tuple(source.sha256 for source in self.payments),
+        )
+
+
 class PaymentScreenshotMergeService:
-    """Persist a derived payment screenshot from an Item's latest images."""
+    """Generate an item's ordered payment certificates as a single transaction."""
 
     def __init__(
         self,
@@ -78,134 +102,153 @@ class PaymentScreenshotMergeService:
 
     def get_availability(self, item_id: int) -> MergeAvailability:
         try:
-            with self._database.transaction() as session:
-                item = ItemRepository(session).get_by_id(item_id)
-                if item is None:
-                    raise ItemNotFoundError(item_id)
-                material_types = MaterialTypeRepository(session)
-                attachment_repository = AttachmentRepository(session)
-                for code in (ORDER_SCREENSHOT_CODE, PAYMENT_SCREENSHOT_CODE):
-                    material_type = material_types.get_by_code(code)
-                    if material_type is None:
-                        raise RequiredScreenshotMissingError(code)
-                    self._latest_usable_image(
-                        attachment_repository, item_id, material_type.id, code
-                    )
+            self.get_inputs(item_id)
         except (RequiredScreenshotMissingError, UnsupportedMergeSourceError) as error:
             return MergeAvailability(False, str(error))
         return MergeAvailability(True, "")
 
+    def get_inputs(self, item_id: int) -> MergeInputs:
+        with self._database.transaction() as session:
+            item = ItemRepository(session).get_by_id(item_id)
+            if item is None:
+                raise ItemNotFoundError(item_id)
+            return self._load_inputs(session, item)
+
+    def _load_inputs(self, session: Session, item: Item) -> MergeInputs:
+        materials = MaterialTypeRepository(session)
+        repository = AttachmentRepository(session)
+        columns: list[tuple[MergeSource, ...]] = []
+        for code in (ORDER_SCREENSHOT_CODE, PAYMENT_SCREENSHOT_CODE):
+            material = materials.get_by_code(code)
+            if material is None:
+                raise RequiredScreenshotMissingError(code)
+            originals = [a for a in repository.list_by_material(
+                item_id=item.id, material_type_id=material.id
+            ) if not a.is_derived]
+            if not originals:
+                raise RequiredScreenshotMissingError(code)
+            sources = []
+            for attachment in originals:
+                path = self._storage_path_service.resolve_relative_path(attachment.relative_path)
+                if attachment.file_extension.lower() in IMAGE_EXTENSIONS and self._file_service.file_exists(path):
+                    sources.append(MergeSource(attachment.sha256, attachment.original_filename, path))
+            if not sources:
+                raise UnsupportedMergeSourceError(code)
+            columns.append(tuple(sources))
+        return MergeInputs(
+            columns[0], columns[1],
+            tuple(MergeGroup.from_dict(entry) for entry in item.payment_merge_plan or ()),
+        )
+
     def generate(self, item_id: int) -> Attachment:
-        output_path: Path | None = None
+        inputs = self.get_inputs(item_id)
+        if len(inputs.orders) > 1 and len(inputs.payments) > 1:
+            raise PaymentScreenshotMergeError("请先确认订单与支付截图的分组。")
+        return self.generate_groups(item_id, [inputs.combined_group()])[0]
+
+    def generate_groups(self, item_id: int, groups: Sequence[MergeGroup]) -> list[Attachment]:
+        outputs: list[Path] = []
+        results: list[Attachment] = []
         try:
             with self._database.transaction() as session:
                 item = ItemRepository(session).get_by_id_with_requirements(item_id)
                 if item is None:
                     raise ItemNotFoundError(item_id)
-                material_types = MaterialTypeRepository(session)
-                attachment_repository = AttachmentRepository(session)
-                order_type = material_types.get_by_code(ORDER_SCREENSHOT_CODE)
-                payment_type = material_types.get_by_code(PAYMENT_SCREENSHOT_CODE)
-                if order_type is None:
-                    raise RequiredScreenshotMissingError(ORDER_SCREENSHOT_CODE)
-                if payment_type is None:
-                    raise RequiredScreenshotMissingError(PAYMENT_SCREENSHOT_CODE)
+                inputs = self._load_inputs(session, item)
+                orders = {entry.sha256: entry.path for entry in inputs.orders}
+                payments = {entry.sha256: entry.path for entry in inputs.payments}
+                self._validate_groups(groups, orders, payments)
 
-                order_attachment = self._latest_usable_image(
-                    attachment_repository, item_id, order_type.id, ORDER_SCREENSHOT_CODE
+                payment = MaterialTypeRepository(session).get_by_code(PAYMENT_SCREENSHOT_CODE)
+                assert payment is not None
+                repository = AttachmentRepository(session)
+                attachments = repository.list_by_material(item_id=item.id, material_type_id=payment.id)
+                active = current_payment_results(item.payment_merge_plan, attachments, payment.id)
+                reusable = {a.merge_group_key: a for a in active if a is not None}
+                regrouped = tuple(groups) != inputs.saved_groups
+                directory = self._storage_path_service.get_item_directory(
+                    batch_name=item.batch.name, batch_date=item.batch.created_at.date(),
+                    sequence_number=item.sequence_number, item_name=item.name,
                 )
-                payment_attachment = self._latest_usable_image(
-                    attachment_repository, item_id, payment_type.id, PAYMENT_SCREENSHOT_CODE
-                )
-                order_path = self._storage_path_service.resolve_relative_path(
-                    order_attachment.relative_path
-                )
-                payment_path = self._storage_path_service.resolve_relative_path(
-                    payment_attachment.relative_path
-                )
-                item_directory = self._storage_path_service.get_item_directory(
-                    batch_name=item.batch.name,
-                    batch_date=item.batch.created_at.date(),
-                    sequence_number=item.sequence_number,
-                    item_name=item.name,
-                )
-                existing_names = self._file_service.list_file_names(item_directory)
-                derived_count = sum(
-                    attachment.is_derived
-                    for attachment in attachment_repository.list_by_material(
-                        item_id=item_id, material_type_id=payment_type.id
+                existing_names = self._file_service.list_file_names(directory)
+                existing_names.extend(a.stored_filename for a in attachments)
+                count = sum(a.is_derived for a in attachments)
+                for group in groups:
+                    previous = reusable.get(group.key)
+                    if regrouped and previous is not None and self._file_service.file_exists(
+                        self._storage_path_service.resolve_relative_path(previous.relative_path)
+                    ):
+                        results.append(previous)
+                        continue
+                    count += 1
+                    filename = self._naming_service.generate_filename(
+                        sequence_number=item.sequence_number, item_name=item.name,
+                        material_name=MERGED_PAYMENT_MATERIAL_NAME, file_index=count,
+                        extension="png", existing_names=existing_names,
                     )
-                )
-                stored_filename = self._naming_service.generate_filename(
-                    sequence_number=item.sequence_number,
-                    item_name=item.name,
-                    material_name=MERGED_PAYMENT_MATERIAL_NAME,
-                    file_index=derived_count + 1,
-                    extension="png",
-                    existing_names=existing_names,
-                )
-                relative_path = self._storage_path_service.get_attachment_relative_path(
-                    batch_name=item.batch.name,
-                    batch_date=item.batch.created_at.date(),
-                    sequence_number=item.sequence_number,
-                    item_name=item.name,
-                    stored_filename=stored_filename,
-                )
-                output_path = self._storage_path_service.resolve_relative_path(relative_path)
-                self._image_merge_service.merge(
-                    order_image_path=order_path,
-                    payment_image_path=payment_path,
-                    output_path=output_path,
-                )
-                attachment = attachment_repository.create(
-                    Attachment(
-                        item_id=item_id,
-                        material_type_id=payment_type.id,
-                        original_filename=MERGED_PAYMENT_ORIGINAL_FILENAME,
-                        stored_filename=stored_filename,
+                    existing_names.append(filename)
+                    relative_path = (directory / filename).relative_to(self._storage_path_service.archive_root)
+                    path = self._storage_path_service.resolve_relative_path(relative_path.as_posix())
+                    self._file_service.ensure_directory(path.parent)
+                    # Reserve exclusively so rollback can only remove our own files.
+                    path.touch(exist_ok=False)
+                    outputs.append(path)
+                    self._image_merge_service.merge_columns(
+                        [orders[key] for key in group.orders],
+                        [payments[key] for key in group.payments], path,
+                    )
+                    results.append(repository.create(Attachment(
+                        item_id=item_id, material_type_id=payment.id,
+                        merge_group_key=group.key, is_derived=True, health=AttachmentHealth.OK,
+                        original_filename=MERGED_PAYMENT_ORIGINAL_FILENAME, stored_filename=filename,
                         relative_path=relative_path.as_posix(),
-                        file_extension=".png",
-                        file_size=self._file_service.get_file_size(output_path),
-                        sha256=self._hash_service.calculate_sha256(output_path),
-                        is_derived=True,
-                        health=AttachmentHealth.OK,
-                    )
-                )
-            return attachment
-        except Exception:
-            if output_path is not None and self._file_service.file_exists(output_path):
-                self._file_service.delete_file(output_path)
+                        file_extension=".png", file_size=self._file_service.get_file_size(path),
+                        sha256=self._hash_service.calculate_sha256(path),
+                    )))
+                item.payment_merge_plan = [group.as_dict() for group in groups]
+        except Exception as error:
+            for path in outputs:
+                path.unlink(missing_ok=True)
+            if isinstance(error, ImageMergeError):
+                raise PaymentScreenshotMergeError(str(error)) from error
             raise
+        return results
 
-    def _latest_usable_image(
-        self,
-        repository: AttachmentRepository,
-        item_id: int,
-        material_type_id: int,
-        material_code: str,
-    ) -> Attachment:
-        attachments = [
-            attachment
-            for attachment in repository.list_by_material(
-                item_id=item_id, material_type_id=material_type_id
-            )
-            if not attachment.is_derived
-        ]
-        if not attachments:
-            raise RequiredScreenshotMissingError(material_code)
-        image_attachments = [
-            attachment
-            for attachment in attachments
-            if attachment.file_extension.lower() in IMAGE_EXTENSIONS
-            and self._file_service.file_exists(
-                self._storage_path_service.resolve_relative_path(
-                    attachment.relative_path
-                )
-            )
-        ]
-        if not image_attachments:
-            raise UnsupportedMergeSourceError(material_code)
-        return image_attachments[-1]
+    @staticmethod
+    def _validate_groups(
+        groups: Sequence[MergeGroup], orders: dict[str, Path], payments: dict[str, Path]
+    ) -> None:
+        if not groups:
+            raise PaymentScreenshotMergeError("请至少添加一组截图。")
+        seen: set[str] = set()
+        for index, group in enumerate(groups, 1):
+            if not group.orders or not group.payments:
+                raise PaymentScreenshotMergeError(f"第 {index} 组需要同时包含订单截图和支付截图。")
+            if not set(group.orders) <= orders.keys() or not set(group.payments) <= payments.keys():
+                raise PaymentScreenshotMergeError(f"第 {index} 组的原图已变更，请重新选择。")
+            for digest in (*group.orders, *group.payments):
+                if digest in seen:
+                    raise PaymentScreenshotMergeError("同一张原图不能重复分配。")
+                seen.add(digest)
+        if seen != orders.keys() | payments.keys():
+            raise PaymentScreenshotMergeError("还有截图未分组，请重新打开多图拼接，确认所有原图。")
+
+
+def current_payment_results(
+    plan: list[dict[str, list[str]]] | None, attachments: Sequence[Attachment],
+    payment_material_type_id: int,
+) -> list[Attachment | None]:
+    """Return the latest healthy output for each active group, preserving empty slots."""
+    latest = {
+        attachment.merge_group_key: attachment
+        for attachment in sorted(attachments, key=lambda a: a.id)
+        if attachment.health is AttachmentHealth.OK and is_merged_payment_screenshot(
+            attachment, payment_material_type_id=payment_material_type_id
+        )
+    }
+    if plan is None:
+        return [latest.get(None)]  # v0.2.8 and earlier stored one ungrouped certificate.
+    return [latest.get(MergeGroup.from_dict(entry).key) for entry in plan]
 
 
 def is_merged_payment_screenshot(

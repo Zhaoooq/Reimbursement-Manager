@@ -19,7 +19,7 @@ from reimbursement_manager.services.file_service import FileService
 from reimbursement_manager.services.item_service import ItemNotFoundError
 from reimbursement_manager.services.naming_service import NamingService
 from reimbursement_manager.services.payment_screenshot_merge_service import (
-    is_merged_payment_screenshot,
+    current_payment_results,
 )
 from reimbursement_manager.services.storage_path_service import StoragePathService
 from reimbursement_manager.services.submission_readiness_service import (
@@ -433,17 +433,13 @@ class ExportService:
             files: list[_ExportFile] = []
             for material in build_submission_materials(item.requirements):
                 if material.merged_payment:
-                    merged_payment = self._latest_usable_merged_payment(
-                        attachments, material.material_type_id
+                    results = current_payment_results(
+                        item.payment_merge_plan, attachments, material.material_type_id
                     )
-                    if merged_payment is not None:
-                        files.append(
-                            _ExportFile(
-                                merged_payment,
-                                _export_material_name(material),
-                                file_index=1,
-                            )
-                        )
+                    files.extend(
+                        _ExportFile(result, _export_material_name(material), index)
+                        for index, result in enumerate(results, 1) if result is not None
+                    )
                     continue
                 originals = self._usable_originals(
                     attachments, material.material_type_id
@@ -465,27 +461,6 @@ class ExportService:
             and not attachment.is_derived
             and attachment.health is AttachmentHealth.OK
         ]
-
-    @staticmethod
-    def _latest_usable_merged_payment(
-        attachments: list[Attachment], payment_material_type_id: int
-    ) -> Attachment | None:
-        if payment_material_type_id is None:
-            return None
-        candidates = [
-            attachment
-            for attachment in attachments
-            if attachment.health is AttachmentHealth.OK
-            and is_merged_payment_screenshot(
-                attachment, payment_material_type_id=payment_material_type_id
-            )
-        ]
-        if not candidates:
-            return None
-        return max(
-            candidates,
-            key=lambda attachment: (attachment.created_at, attachment.id),
-        )
 
     def _item_directory_name(self, sequence_number: int, item_name: str) -> str:
         if sequence_number <= 0:

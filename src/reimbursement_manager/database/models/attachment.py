@@ -54,6 +54,7 @@ class Attachment(TimestampMixin, Base):
     file_extension: Mapped[str] = mapped_column(String(32), nullable=False)
     file_size: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    merge_group_key: Mapped[str | None] = mapped_column(String(64))
     is_derived: Mapped[bool] = mapped_column(
         nullable=False,
         default=False,

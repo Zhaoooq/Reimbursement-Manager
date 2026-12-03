@@ -13,7 +13,8 @@ from reimbursement_manager.domain import AttachmentHealth
 from reimbursement_manager.services.file_service import FileService
 from reimbursement_manager.services.item_service import ItemNotFoundError
 from reimbursement_manager.services.payment_screenshot_merge_service import (
-    is_merged_payment_screenshot,
+    IMAGE_EXTENSIONS,
+    current_payment_results,
 )
 from reimbursement_manager.services.storage_path_service import StoragePathService
 
@@ -167,18 +168,46 @@ class SubmissionReadinessService:
             self._refresh_attachment_health(attachments, attachment_repository)
 
             materials = build_submission_materials(item.requirements)
-            missing = tuple(
-                MissingSubmissionMaterial(code=material.code, name=material.name)
-                for material in materials
-                if not self._is_satisfied(material, attachments)
-            )
+            missing: list[MissingSubmissionMaterial] = []
+            for material in materials:
+                if material.merged_payment:
+                    results = current_payment_results(
+                        item.payment_merge_plan, attachments, material.material_type_id
+                    )
+                    gaps = [str(i) for i, result in enumerate(results, 1) if result is None]
+                    source_types = {
+                        r.material_type_id for r in item.requirements
+                        if r.material_type.code in (ORDER_SCREENSHOT_CODE, PAYMENT_SCREENSHOT_CODE)
+                    }
+                    assigned = {
+                        digest for group in item.payment_merge_plan or ()
+                        for side in ("orders", "payments") for digest in group[side]
+                    }
+                    new_sources = item.payment_merge_plan is not None and any(
+                        a.material_type_id in source_types and not a.is_derived
+                        and a.health is AttachmentHealth.OK and a.file_extension.lower() in IMAGE_EXTENSIONS
+                        and a.sha256 not in assigned for a in attachments
+                    )
+                    if gaps or new_sources:
+                        name = material.name
+                        if gaps and len(results) > 1:
+                            name += f"（第 {'、'.join(gaps)} 组）"
+                        if new_sources:
+                            name += "（新增截图待拼接）"
+                        missing.append(MissingSubmissionMaterial(material.code, name))
+                elif not any(
+                    attachment.health is AttachmentHealth.OK and not attachment.is_derived
+                    and attachment.material_type_id == material.material_type_id
+                    for attachment in attachments
+                ):
+                    missing.append(MissingSubmissionMaterial(material.code, material.name))
             required_count = len(materials)
             completed_count = required_count - len(missing)
             return SubmissionReadinessResult(
                 required_count=required_count,
                 completed_count=completed_count,
                 is_ready=not missing,
-                missing=missing,
+                missing=tuple(missing),
             )
 
     def _refresh_attachment_health(
@@ -191,33 +220,6 @@ class SubmissionReadinessService:
             if attachment.health is not health:
                 attachment.health = health
                 repository.update(attachment)
-
-    @staticmethod
-    def _is_satisfied(
-        material: SubmissionMaterial,
-        attachments: Sequence[Attachment],
-    ) -> bool:
-        return any(
-            SubmissionReadinessService._is_submission_attachment(
-                attachment, material
-            )
-            for attachment in attachments
-        )
-
-    @staticmethod
-    def _is_submission_attachment(
-        attachment: Attachment,
-        material: SubmissionMaterial,
-    ) -> bool:
-        if attachment.health is not AttachmentHealth.OK:
-            return False
-        if attachment.material_type_id != material.material_type_id:
-            return False
-        if material.merged_payment:
-            return is_merged_payment_screenshot(
-                attachment, payment_material_type_id=material.material_type_id
-            )
-        return not attachment.is_derived
 
     def _get_attachment_health(self, attachment: Attachment) -> AttachmentHealth:
         try:
