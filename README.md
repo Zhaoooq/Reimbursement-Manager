@@ -1,50 +1,95 @@
 # 报销材料管理器
 
-ReimbursementManager 是一个 Windows 优先、单用户、本地运行的报销材料管理工具。它围绕“报销批次 → 报销物品 → 材料要求 → 实际附件”组织资料，帮助你确认材料是否齐全、快速定位文件，并导出整理好的报销材料。
+ReimbursementManager（界面标题：**报销归档**）是一个 Windows 优先、单用户、本地运行的报销材料管理工具。它围绕“报销批次 → 报销物品 → 材料要求 → 实际附件”组织资料，帮助你明确每个物品还缺哪些材料、快速定位文件，并一键导出整理好的报销材料。
 
 当前代码版本：**v0.2.9**
 
 ## 主要功能
 
-- 创建、编辑和删除报销批次与报销物品。
-- 新增或编辑物品时填写单价和数量，总金额自动计算。单价超过 200 元时，表单会提醒你确认是否需要入库单。
-- 入库单默认跟随模板。每个物品都可以单独选择“需要提交”或“无需提交”，以后修改价格或模板时会保留这项选择。
-- 物品详情顶部可返回或编辑物品。上传附件后返回批次即可看到最新缺失清单。
-- 模板保存后，同步更新关联物品的材料清单。移除材料类型时，已有附件仍可在物品详情中查看。
-- 从 v0.2.7 升级时，按旧材料清单唯一匹配模板。其余旧物品可在物品详情点击“关联模板”，选定后立即同步。
-- 点击选择或直接拖入一个或多个附件，并复制到独立的附件归档目录。
-- 自动安全重命名附件，处理 Windows 非法字符、保留名称和同名冲突。
-- 动态显示材料完整度和缺失材料；收集完整度与提交就绪状态分开计算。
-- “支付截图”列出上传的原图。在物品详情的“支付凭证”中，一张订单配一张支付可一键生成。多张截图可选“同一笔付款”合成一张，或选“按上传顺序配对”生成多组凭证。
-- 每组左列是订单，右列是支付，均从上向下拼接。拖动或右键可调整顺序和分组，点击“预览”核对，再点“生成全部凭证”。物品、批次和 ZIP 导出均按组收录当前凭证，历次结果仍可在详情中查看。
-- 提供 Dashboard、批次、全部物品、待补材料、模板管理和设置页面；支持按名称、商家、订单号和批次搜索。
-- 导出单个物品、完整批次或批次 ZIP；材料不完整时可取消或明确选择强制导出，并生成说明文件。
-- 通过“设置”页面备份和恢复 SQLite 数据库；恢复前会先创建安全备份。
-- 便携版启动时会在后台检查更新。发现新版本后，主窗口会弹出提醒，可选“立即更新”或“稍后”。也可在“设置 → 应用更新”中重新检查。
+### 批次与物品管理
+
+- 创建和删除报销批次（为保护已有材料，仅允许删除空批次）；创建、编辑和删除报销物品。
+- 新增或编辑物品时填写单价和数量，总金额以整数分精确计算并自动更新；单价超过 200 元时，表单会提醒确认是否需要入库单。
+- 入库单默认跟随模板，也可按单个物品选择“需要提交”或“无需提交”，后续修改价格或模板时保留该选择。
+- 物品编辑改名或删除时，自动同步归档目录、文件名与批次内连续序号，删除的附件文件会安全移入 `.trash/`。
+
+### 材料模板与自定义类型
+
+- 内置 7 种材料类型（实物照片、支付截图、发票、订单截图、订单详情、入库单、其他）和默认“普通购物”模板，并支持在模板编辑器中新增自定义材料类型。
+- 模板保存后会同步更新关联物品的材料清单；移除某项材料类型时，已上传的历史附件仍可在物品详情中查看。
+
+### 附件归档与状态追踪
+
+- 支持点击选择或直接拖入一个或多个附件，默认**复制**到归档目录而不改动原始文件；同一物品内自动通过 SHA-256 校验去重。
+- 附件支持 `.pdf`、`.png`、`.jpg`、`.jpeg`、`.webp`、`.bmp`、`.tif`、`.tiff`、`.heic`、`.heif`（文件选择弹窗默认筛选 JPG/PNG/PDF，拖拽支持全部已支持格式）。
+- 自动执行 Windows 安全重命名，统一处理非法字符、保留设备名、超长名称与同名冲突。
+- 支持直接打开附件、打开附件所在文件夹；删除附件时移入归档目录的 `.trash/` 而不是直接永久删除；外部手动删除或移动文件时标记为“文件缺失”且不崩溃。
+- 动态计算收集完整度与提交就绪状态，并将其与报销流程状态（`收集中` / `已提交` / `已报销` / `已归档`）分离管理；支持按单个物品或整批推进至已提交、已报销。
+
+### 支付凭证多图拼接
+
+- 物品详情中，“支付截图”列出上传的原图，“支付凭证”用于合成订单与支付截图（支持 JPG/PNG）。
+- 一张订单截图配一张支付截图可一键生成；多张截图可打开“多图拼接”窗口，选择“同一笔付款”合成一张、“按上传顺序配对”生成多组，或手动“添加分组”。
+- 每组左列为订单、右列为支付，均从上向下拼接；支持拖动或右键调整顺序和分组，点击“预览”核对后再“生成全部凭证”。导出时按组收录当前凭证，历次生成结果仍可在详情中查看、打开和删除。
+
+### 页面视图、搜索与导出
+
+- 左侧导航提供 **首页**、**报销批次**、**所有物品**、**待补材料**、**模板管理**、**设置** 6 个核心页面；首页和待补材料页集中列出待补齐材料与待生成凭证的物品。
+- “所有物品”页支持按物品名称、商家、订单号和批次名称实时搜索。
+- 导出不会修改原始归档目录：
+  - **单个物品导出**：在物品详情中导出提交材料目录（要求提交材料完整）。
+  - **批次导出**：在批次详情中选择导出文件夹或批次 ZIP；材料不完整时会列出缺失明细，可取消或明确选择“强制导出”，强制导出时会附带生成 `导出结果.txt`。
+
+### 备份恢复与应用更新
+
+- 在“设置”页面可备份或恢复 SQLite 数据库；备份会同时生成 `.db` 与 `_info.json` 元信息文件，恢复前会自动校验数据库完整性与 Schema 版本，并先创建安全备份。
+- 支持单实例运行，再次启动程序会唤回已打开的窗口。
+- Portable 发布版启动后会在后台检查 GitHub Releases 更新，发现新版本时弹出提醒，也可在“设置 → 应用更新”中手动检查；更新会校验 SHA-256 并在重启后替换程序目录，不影响数据库与附件。
 
 ## 使用 Portable 发布版
 
-打开发布目录中的 `ReimbursementManager.exe` 即可启动，无需安装 Python 或开发环境。
+解压发布包后，直接运行目录中的 `ReimbursementManager.exe` 即可启动，无需安装 Python 或开发环境。再次双击会唤回已打开的窗口。
 
-再次启动会唤回已打开的窗口。使用 0.2.8 便携版时，可在“设置 → 应用更新”中升级。已有合并凭证会随数据库升级保留。
+### 运行数据与目录结构
 
-程序与用户数据相互独立：
+程序目录与用户数据相互独立。Portable 模式下，所有应用数据保存在 `%LOCALAPPDATA%\ReimbursementManager\` 下：
 
 - 数据库：`%LOCALAPPDATA%\ReimbursementManager\data\app.db`
+- 报销附件归档目录：`%LOCALAPPDATA%\ReimbursementManager\data\archive\`（可在“设置 → 数据与存储”中查看路径并点击“打开目录”）
+- 附件回收目录：`%LOCALAPPDATA%\ReimbursementManager\data\archive\.trash\`
 - 日志：`%LOCALAPPDATA%\ReimbursementManager\logs\`
-- 配置与数据库备份：`%LOCALAPPDATA%\ReimbursementManager\config\`、`%LOCALAPPDATA%\ReimbursementManager\backups\`
-- 报销附件：保存在软件配置的附件归档目录，不保存在程序目录中。
+- 配置与备份目录：`%LOCALAPPDATA%\ReimbursementManager\config\`、`%LOCALAPPDATA%\ReimbursementManager\backups\`（恢复数据库前自动生成的安全备份保存在 `data\backups\`）
+- 更新暂存目录：`%LOCALAPPDATA%\ReimbursementManager\updates\`（安装完成后下次启动自动清理）
 
-删除或移动 Portable 程序目录不会自动删除数据库和附件归档；反过来，复制程序目录也不等于备份全部业务数据。
+删除或移动 Portable 程序目录不会删除数据库和附件归档；反过来，复制程序目录也不等于备份全部业务数据。
+
+归档目录采用可迁移的相对路径结构（数据库仅记录相对于归档根目录的路径）：
+
+```text
+archive/
+├─ 2026-08_实验耗材报销/
+│  ├─ 001_树莓派Zero2W/
+│  │  ├─ 001_树莓派Zero2W_实物照片_01.jpg
+│  │  ├─ 001_树莓派Zero2W_支付截图_01.png
+│  │  ├─ 001_树莓派Zero2W_支付截图_合并_01.png
+│  │  └─ 001_树莓派Zero2W_发票_01.pdf
+│  └─ 002_SD卡/
+└─ .trash/
+```
 
 ### 备份与恢复
 
-“设置”页面可备份或恢复数据库。数据库备份不包含 JPG、PNG、PDF 等附件；如需完整保留报销资料，请同时备份：
+“设置”页面提供数据库备份与恢复功能。数据库备份**不包含** JPG、PNG、PDF 等实际附件文件；如需完整保留报销资料，请同时备份：
 
-1. 数据库备份文件；
-2. 实际附件归档目录。
+1. 数据库备份文件（`.db` 及同名的 `_info.json`）；
+2. 报销附件归档目录（`archive/`）。
 
-恢复数据库会替换当前数据库，软件会先执行安全备份；恢复操作不会复制或恢复附件文件。
+恢复数据库会替换当前数据库文件，系统会先对当前数据库执行安全备份，并在需要时自动将旧版本备份迁移到当前 Schema；恢复操作不会复制、修改或删除附件文件，完成后请重新启动应用。
+
+### 版本升级说明
+
+- **从 v0.2.8 升级**：可在“设置 → 应用更新”中直接检查并升级；已有合并支付凭证会随数据库迁移保留。
+- **从 v0.2.7 及更早版本升级**：启动时自动执行数据库迁移，按旧材料清单唯一匹配已有模板；未自动匹配的旧物品可在物品详情点击“关联模板”，选定后立即同步材料清单。
 
 ## 本地开发
 
@@ -68,7 +113,13 @@ python -m pip install -e ".[dev]"
 python -m reimbursement_manager
 ```
 
-开发模式的运行数据位于项目内的 `data/` 目录：
+安装开发依赖后，也可直接使用控制台入口命令：
+
+```powershell
+reimbursement-manager
+```
+
+开发模式的运行数据位于项目内的 `data/` 目录（已被 Git 忽略）：
 
 ```text
 data/
@@ -79,18 +130,24 @@ data/
 └─ logs/
 ```
 
-这些目录均属于本地用户数据，已被 Git 忽略。
+> 注：开发模式下没有独立的已安装程序目录，“设置”页面会自动隐藏“应用更新”区块。
+
+如需单独运行核心数据层与文件归档演示（隔离写入 `data/phase1-demo/`，支持 `--workspace` 指定目录）：
+
+```powershell
+python scripts/demo_phase1.py
+```
 
 ### 数据库迁移
 
-应用启动时会自动执行迁移。开发时如需手动升级或检查版本，可使用：
+应用启动时会自动将 SQLite 数据库升级到最新 Alembic 版本。开发时如需手动执行迁移或查看当前版本：
 
 ```powershell
 alembic upgrade head
 alembic current
 ```
 
-正式 Schema 仅通过 Alembic migration 维护，不依赖 `Base.metadata.create_all()`。
+正式数据库 Schema 仅通过 Alembic migration 维护，不依赖 `Base.metadata.create_all()`。
 
 ### 测试
 
@@ -98,22 +155,28 @@ alembic current
 python -m pytest
 ```
 
-在无图形环境中运行 PySide6 测试时：
+在无图形环境中运行 PySide6 UI 测试时：
 
 ```powershell
 $env:QT_QPA_PLATFORM = "offscreen"
 python -m pytest
 ```
 
-## 构建发布版
+### UI 诊断日志（可选）
 
-先生成 PyInstaller `onedir` 构建：
+定位窗口或提示气泡问题时，可设置环境变量 `RM_UI_TRACE=1`（或在当前工作目录 / 可执行文件同目录放置空文件 `ui-trace.flag`），事件日志会写入 `%LOCALAPPDATA%\ReimbursementManager\logs\ui-trace.log`。正常运行时该过滤器不会启用。
+
+## 构建与发布
+
+### 构建 Portable 发布版
+
+1. 生成 PyInstaller `onedir` 构建（清理 `build/`、`dist/` 并构建 `ReimbursementManager.spec`）：
 
 ```powershell
 python scripts/build_windows.py
 ```
 
-然后从已有构建生成版本化 Portable 目录：
+2. 从 `dist/ReimbursementManager/` 生成版本化 Portable 目录并执行完整性与隐私内容校验：
 
 ```powershell
 python scripts/create_release.py
@@ -126,36 +189,43 @@ release/
 └─ ReimbursementManager-0.2.9-win64/
 ```
 
-构建和发布产物不包含用户数据库、日志、备份或报销附件。
+构建和发布产物不包含用户数据库、日志、备份、源码或报销附件。
 
-发布到 GitHub Releases 时，将版本目录打包为 `ReimbursementManager-<版本>-win64.zip`，并附上同名的 `.zip.sha256` 文件，内容为 ZIP 的 64 位十六进制 SHA-256 值。GitHub API 限流或拒绝访问时，客户端通过官方发布页和这份校验文件完成更新。
+发布到 GitHub Releases 时，将版本目录打包为 `ReimbursementManager-<版本>-win64.zip`，并附上同名的 `.zip.sha256` 文件（内容为 ZIP 的 64 位十六进制 SHA-256 值）。当 GitHub API 限流或拒绝访问时，客户端会回退到官方发布页与 `.zip.sha256` 校验文件完成更新。
 
 ### 更新本机已安装的版本
 
-如果已经在本机安装过，构建完成后可以直接覆盖安装目录，不必再去 GitHub 下载：
+如果已在本机使用便携安装目录，构建完成后可直接覆盖部署，无需通过 GitHub 下载：
 
 ```powershell
-python scripts/deploy_local.py            # 构建 → 复制 → 重建桌面快捷方式
-python scripts/deploy_local.py --skip-build  # 跳过构建，部署现有 dist/
+python scripts/deploy_local.py               # 构建 → 部署到默认目录 → 重建桌面快捷方式
+python scripts/deploy_local.py --skip-build  # 跳过构建，部署现有 dist/ReimbursementManager
+python scripts/deploy_local.py --target D:\Apps\ReimbursementManager --no-shortcut
 ```
 
-也可以双击 `scripts/deploy_local.cmd`。程序文件替换为整目录替换，用户数据位于 `%LOCALAPPDATA%\ReimbursementManager`，不受影响。
+也可直接双击 `scripts/deploy_local.cmd`（优先使用 `.venv\Scripts\python.exe`）。默认安装目录为 `%LOCALAPPDATA%\Programs\ReimbursementManager`，并在桌面创建 `报销归档.lnk` 快捷方式；部署过程只替换程序目录，不影响 `%LOCALAPPDATA%\ReimbursementManager` 中的用户数据。
 
 ## 项目结构
 
 ```text
-src/reimbursement_manager/
-├─ app.py                 # 应用启动与服务装配
-├─ updater.py             # 安装已下载的更新并重启（--apply-update 入口）
-├─ config/                # 开发与发布运行路径
-├─ database/              # SQLAlchemy 模型、仓储与 Alembic migration
-├─ domain/                # 领域枚举
-├─ services/              # 业务、文件、导出、备份与恢复服务
-├─ ui/                    # PySide6 界面与 QSS 样式
-└─ utils/
-
-scripts/                  # 演示、构建和发布脚本
-tests/                    # 业务、集成与 UI 测试
+Reimbursement-Manager/
+├─ pyproject.toml                   # 项目元数据、依赖与入口点配置
+├─ alembic.ini                      # Alembic 迁移配置
+├─ ReimbursementManager.spec        # PyInstaller Windows onedir 打包配置
+├─ src/reimbursement_manager/
+│  ├─ __main__.py                   # python -m reimbursement_manager 入口
+│  ├─ app.py                        # 应用启动、单实例控制与服务装配
+│  ├─ updater.py                    # 应用内更新安装器（--apply-update 入口）
+│  ├─ version.py                    # 唯一版本号来源（__version__）
+│  ├─ config/                       # 开发/打包运行路径、设置与静态资源定位
+│  ├─ database/                     # SQLAlchemy 模型、仓储、默认种子与 Alembic 迁移
+│  ├─ domain/                       # 领域枚举、金额计算、支付分组模型与状态推导
+│  ├─ services/                     # 批次、物品、模板、附件、命名、完整度、拼接、导出、备份恢复与更新服务
+│  ├─ ui/                           # PySide6 窗口与对话框、主题令牌、SVG 图标、QSS 样式、单实例与 UI 诊断
+│  └─ utils/                        # 轮转日志配置与带重试的目录清理工具
+├─ scripts/                         # 构建、发布、本机部署、Phase 1 演示与 UI 评审截图脚本
+├─ docs/                            # 架构决策记录（ADR）、设计计划与 UI 评审记录
+└─ tests/                           # 配置、数据库、领域、服务、集成与 UI 自动化测试
 ```
 
 ## 技术栈
@@ -164,4 +234,4 @@ Python 3.12+、PySide6、SQLite、SQLAlchemy 2.x、Alembic、pytest、PyInstalle
 
 ## 版本控制与隐私
 
-仓库只保存应用代码、测试、迁移、文档和构建配置。`.gitignore` 会排除本地数据库、附件归档、备份、日志、构建产物和虚拟环境，避免将真实报销材料提交到 Git。
+仓库只保存应用代码、测试、迁移、文档和构建配置。`.gitignore` 会排除本地数据库、附件归档、备份、日志、`.trash/`、UI 预览截图、构建产物和虚拟环境，避免将真实报销材料提交到 Git。
