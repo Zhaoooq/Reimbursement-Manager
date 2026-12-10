@@ -1,8 +1,32 @@
-# 报销材料管理器
+<div align="center">
+  <img src="docs/assets/app-icon.png" alt="报销归档 Logo" width="96" />
 
-ReimbursementManager（界面标题：**报销归档**）是一个 Windows 优先、单用户、本地运行的报销材料管理工具。它围绕“报销批次 → 报销物品 → 材料要求 → 实际附件”组织资料，帮助你明确每个物品还缺哪些材料、快速定位文件，并一键导出整理好的报销材料。
+  <h1>报销归档 · Reimbursement Manager</h1>
 
-当前代码版本：**v0.2.9**
+  <p><strong>一次归档，理清每一笔报销。</strong></p>
+
+  <p>Windows 本地报销材料管理工具，把批次、物品、发票、订单与支付凭证井井有条地收在一起。</p>
+
+  <p>
+    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/latest"><img src="https://img.shields.io/github/v/release/Zhaoooq/Reimbursement-Manager?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=2563eb" alt="最新版本" /></a>
+    <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D6" alt="Windows 10 / 11" />
+    <img src="https://img.shields.io/badge/%E6%95%B0%E6%8D%AE%E5%AD%98%E5%82%A8-%E6%9C%AC%E5%9C%B0%20SQLite-0f766e" alt="本地 SQLite" />
+    <img src="https://img.shields.io/badge/Python-PySide6-41CD52" alt="Python PySide6" />
+  </p>
+
+  <p>
+    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/latest"><strong>下载 Windows 版</strong></a> ·
+    <a href="#主要功能">主要功能</a> ·
+    <a href="#使用-portable-发布版">使用指南</a> ·
+    <a href="#本地开发">本地开发</a> ·
+    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases">更新记录</a> ·
+    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/issues">反馈问题</a>
+  </p>
+</div>
+
+报销归档（Reimbursement Manager）是一款面向个人日常报销的 Windows 桌面小工具。它围绕“报销批次 → 报销物品 → 材料要求 → 实际附件”组织资料：拖入发票、实物照片或截图即可自动规范重命名并归档，每个物品还缺哪项材料、哪笔订单待生成支付凭证一目了然；凑齐后可按单品或整批一键导出提交材料。
+
+你可以按报销场景自定义材料模板、对超过 200 元的物品按需设定入库单要求，也能在内置窗口里把多张订单与支付截图配对拼接成规范凭证。应用使用 Python 3.12+ 与 PySide6 构建，所有数据库与附件均保存在本机，无需联网账号，解压即用。
 
 ## 主要功能
 
@@ -224,7 +248,7 @@ Reimbursement-Manager/
 │  ├─ ui/                           # PySide6 窗口与对话框、主题令牌、SVG 图标、QSS 样式、单实例与 UI 诊断
 │  └─ utils/                        # 轮转日志配置与带重试的目录清理工具
 ├─ scripts/                         # 构建、发布、本机部署、Phase 1 演示与 UI 评审截图脚本
-├─ docs/                            # 架构决策记录（ADR）、设计计划与 UI 评审记录
+├─ docs/                            # README 图标资源、架构决策记录（ADR）、设计计划与 UI 评审记录
 └─ tests/                           # 配置、数据库、领域、服务、集成与 UI 自动化测试
 ```
 
