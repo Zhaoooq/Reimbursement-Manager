@@ -4,12 +4,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QModelIndex, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QPainter
+from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QPainter, QPen
 from PySide6.QtWidgets import (QListWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
                                QWidget)
 
 from reimbursement_manager.services.workbench_service import Row
 from reimbursement_manager.ui.workbench.editor import money
+
+STATUS = {"collecting": "收集中", "submitted": "已提交", "reimbursed": "已报销", "archived": "已归档"}
 
 
 @dataclass(frozen=True)
@@ -64,8 +66,12 @@ def style(c: Colors) -> str:
     QPushButton#primary:hover {{ background:#bf4008; }}
     QPushButton#navy {{ background:#173456; border-color:#26486b; color:white; font-weight:600; }}
     QPushButton#navy:hover {{ background:#255580; }}
+    QPushButton#fileMenu {{ background:transparent; color:{c.muted}; border:1px solid transparent;
+        font-size:14px; font-weight:650; padding:1px 4px; }}
+    QPushButton#fileMenu::menu-indicator {{ image:none; width:0; }}
+    QPushButton#fileMenu:hover, QPushButton#fileMenu:pressed {{ background:{c.selected}; }}
     QPushButton:disabled {{ color:{c.muted}; background:{c.soft}; border-color:{c.line}; }}
-    QPushButton:focus {{ border-color:{c.good}; }}
+    QPushButton:focus, QPushButton#fileMenu:focus, QPushButton#tile:focus {{ border-color:{c.good}; }}
     QLabel#muted, QPushButton#link {{ color:{c.muted}; font-size:12px; }}
     QLabel#brand {{ font-size:22px; font-weight:700; }}
     QLabel#title {{ font-size:19px; font-weight:700; }}
@@ -80,6 +86,16 @@ def style(c: Colors) -> str:
     QScrollBar::handle:vertical {{ background:{c.line}; min-height:28px; border-radius:3px; }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
     """
+
+
+def material_tag(row: Row, *, compact: bool) -> str:
+    if not row.missing:
+        return "待拼图" if row.final_missing else ""
+    short = {"实物照片": "实物照", "支付截图": "支付图", "订单截图": "订单图"}
+    names = [short.get(name, name) for name in row.missing]
+    limit = 1 if compact or len("、".join(names[:2])) > 9 else 2
+    extra = f" +{len(names) - limit}" if len(names) > limit else ""
+    return "缺" + "、".join(names[:limit]) + extra
 
 
 class RowPainter(QStyledItemDelegate):
@@ -131,19 +147,26 @@ class RowPainter(QStyledItemDelegate):
         nw = len(number) * 8 + 7
         draw(number, left, nw, c.muted, 12)
         left += nw
-        tags = row.missing or (("待拼图",) if row.final_missing else ())
-        limit = 2 if r.width() >= 540 and len("、".join(tags[:2])) <= 10 else 1
-        tag = "、".join(tags[:limit]) if tags else "齐备"
-        if len(tags) > limit:
-            tag += f" +{len(tags)-limit}"
-        if not tags and item.status.value != "collecting":
-            tag = {"submitted": "已提交", "reimbursed": "已报销", "archived": "已归档"}[item.status.value]
-        width = min(84 if compact else 157, len(tag) * 11 + 15)
-        right -= width + 6
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(c.warm if tags else c.cool))
-        p.drawRoundedRect(QRect(right, r.center().y() - 11, width, 23), 5, 5)
-        draw(tag, right + 7, width - 12, c.accent if tags else c.good, 11)
+        tag = material_tag(row, compact=r.width() < 540)
+        if tag:
+            font = p.font()
+            font.setPixelSize(11)
+            p.setFont(font)
+            width = min(88 if compact else 157, p.fontMetrics().horizontalAdvance(tag) + 15)
+            right -= width + 6
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(c.warm))
+            p.drawRoundedRect(QRect(right, r.center().y() - 11, width, 23), 5, 5)
+            draw(tag, right + 7, width - 12, c.accent, 11)
+        else:
+            right -= 22
+            y = r.center().y()
+            p.setPen(QPen(QColor(c.good), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(right, y, right + 4, y + 4)
+            p.drawLine(right + 4, y + 4, right + 11, y - 4)
+            if item.status.value != "collecting":
+                right -= 42
+                draw(STATUS[item.status], right, 38, c.muted, 11)
         qw = max(31, 16 + len(str(item.quantity)) * 8) if item.quantity != 1 else 0
         right -= qw + 5
         draw(f"×{item.quantity}", right, qw, c.muted, 12)

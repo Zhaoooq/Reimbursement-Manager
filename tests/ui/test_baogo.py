@@ -3,13 +3,17 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from threading import Event
+from time import monotonic
 from zipfile import ZipFile
 
 import pytest
 from PySide6.QtCore import QEventLoop, QMimeData, QPointF, QTimer, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPainter, QPdfWriter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QInputDialog
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QInputDialog, QPushButton,
+)
 
 from reimbursement_manager.app import initialize_runtime_database
 from reimbursement_manager.database import DatabaseManager
@@ -22,7 +26,9 @@ from reimbursement_manager.services.export_service import (
 )
 from reimbursement_manager.services.invoice_service import parse_invoice
 from reimbursement_manager.services.workbench_service import WorkbenchService
+from reimbursement_manager.ui.workbench import media
 from reimbursement_manager.ui.workbench.library import ALL, PENDING, ROLE
+from reimbursement_manager.ui.workbench.listing import material_tag
 from reimbursement_manager.ui.workbench.materials import MaterialTile
 from reimbursement_manager.ui.workbench.window import Workbench
 
@@ -74,6 +80,202 @@ def settle() -> None:
     loop = QEventLoop()
     QTimer.singleShot(100, loop.quit)
     loop.exec()
+
+
+@pytest.fixture
+def proofs(window: Workbench, tmp_path: Path) -> dict[int, dict[str, Path]]:
+    """Same basenames, distinct files per item and material. Only the second lacks an invoice."""
+    sources: dict[int, dict[str, Path]] = {}
+    for name, price, colors in (
+        ("数据采集模块", "159.00", ("navy", "blue", "teal", "purple")),
+        ("电源适配器", "18.00", ("maroon", "red", "orange", "brown")),
+    ):
+        key = create(window, name, price)
+        folder = tmp_path / name
+        folder.mkdir()
+        sources[key] = {}
+        for code, color in zip(("physical_photo", "order_screenshot", "payment_screenshot", "invoice"),
+                               colors, strict=True):
+            path = folder / f"{code}.png"
+            image = QImage(240, 160, QImage.Format.Format_RGB32)
+            image.fill(QColor(color))
+            painter = QPainter(image)
+            painter.setPen(QColor("white"))
+            painter.drawText(16, 60, f"{name} ¥{price}")
+            painter.drawText(16, 100, code)
+            painter.end()
+            assert image.save(str(path))
+            sources[key][code] = path
+            if code != "invoice" or len(sources) == 1:
+                assert not window.services.attach(key, types(window)[code], [path]).messages
+    window.reload(window.scope)
+    return sources
+
+
+def material(w: Workbench, code: str) -> MaterialTile:
+    kind = types(w)[code]
+    return next(t for t in w.materials.content.findChildren(MaterialTile) if t.kind == kind)
+
+
+def check_thumbnails(w: Workbench, key: int, sources: dict[str, Path], *, invoice: bool) -> None:
+    assert w.pool.waitForDone(5000)
+    QApplication.processEvents()
+    assert w.current_id == w.lib.list.currentItem().data(ROLE) == w.editor.item.id == key
+    for code, path in sources.items():
+        tile = material(w, code)
+        assert tile.item_id == key
+        canvas = tile.findChild(media.Canvas)
+        if code == "invoice" and not invoice:
+            assert canvas is None
+        else:
+            assert canvas.pixmap().toImage().pixelColor(2, 2) == QImage(str(path)).pixelColor(2, 2)
+
+
+def test_distinct_proofs_across_selection_undo_and_exports(
+    window: Workbench, proofs: dict[int, dict[str, Path]], tmp_path: Path,
+) -> None:
+    w = window
+    bid = w.scope
+    first, second = proofs
+    for index, key in ((0, first), (1, second), (0, first)):
+        w.lib.list.setCurrentRow(index)
+        check_thumbnails(w, key, proofs[key], invoice=key == first)
+        material(w, "physical_photo").findChild(QPushButton, "tile").click()
+        assert w.pool.waitForDone(5000)
+        QApplication.processEvents()
+        assert w.proof.path.read_bytes() == proofs[key]["physical_photo"].read_bytes()
+        assert w.proof.canvas.pixmap().toImage().pixelColor(2, 2) == QColor("navy" if key == first else "maroon")
+        w.collapse()
+
+    w.switch(PENDING)
+    for undo in (True, False):
+        w.attach(second, types(w)["invoice"], [proofs[second]["invoice"]])
+        assert not w.rows[second].pending and w.finish.isVisible()
+        check_thumbnails(w, second, proofs[second], invoice=True)
+        if undo:
+            w.preview_first()
+            assert w.proof.path.read_bytes() == proofs[second]["invoice"].read_bytes()
+            assert w.pages.currentWidget() is w.proof
+            w.undo_button.click()
+            assert w.rows[second].missing == ("发票",)
+            assert w.pages.currentWidget() is w.scroll and not w.preview_sizes
+            check_thumbnails(w, second, proofs[second], invoice=False)
+            assert w.proof.path is None and w.proof.canvas.pixmap().isNull()
+
+    expected: dict[str, bytes] = {}
+    for key, sources in reversed(proofs.items()):
+        if key == first:
+            w.switch(bid)
+        item = w.rows[key].item
+        folder = f"{item.sequence_number:03d}_{item.name}"
+        check_thumbnails(w, key, sources, invoice=True)
+        next(b for b in w.materials.content.findChildren(QPushButton)
+             if b.text().startswith("查看合成凭证")).click()
+        assert w.pool.waitForDone(5000)
+        QApplication.processEvents()
+        assert item.name in w.proof.heading.text() and w.proof.path.parent.name == folder
+        merged = QImage(str(w.proof.path))
+        preview = w.proof.canvas.pixmap().toImage()
+        for i, code in enumerate(("order_screenshot", "payment_screenshot")):
+            source = QImage(str(sources[code]))
+            assert merged.copy(i * 240, 0, 240, 160) == source.convertToFormat(merged.format())
+            assert preview.pixelColor(i * preview.width() // 2 + 2, 2) == source.pixelColor(2, 2)
+        for title, path in (("实物图", sources["physical_photo"]), ("发票", sources["invoice"]),
+                            ("支付截图", w.proof.path)):
+            expected[f"{folder}/{folder}_{title}_01.png"] = path.read_bytes()
+        w.collapse()
+
+    directory, _ = w.services.export_batch(bid, tmp_path / "folder", zipped=False, force=False)
+    assert {p.relative_to(directory).as_posix(): p.read_bytes()
+            for p in directory.rglob("*") if p.is_file()} == expected
+    archive, _ = w.services.export_batch(bid, tmp_path / "zip", zipped=True, force=False)
+    with ZipFile(archive) as bundle:
+        assert {n.split("/", 1)[1]: bundle.read(n) for n in bundle.namelist()} == expected
+
+
+def test_late_thumbnail_and_full_preview_cannot_replace_new_selection(
+    window: Workbench, proofs: dict[int, dict[str, Path]], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    w = window
+    first, second = proofs
+    w.lib.list.setCurrentRow(1)
+    check_thumbnails(w, second, proofs[second], invoice=False)
+    decode = media.decode
+    started = {True: Event(), False: Event()}
+    release = Event()
+    returned: list[bool] = []
+
+    def delay_first(path: Path, width: int, page: int, thumb: bool) -> tuple[QImage, int]:
+        result = decode(path, width, page, thumb)
+        if "数据采集模块_实物照片" in path.name:
+            started[thumb].set()
+            if release.wait(10):
+                returned.append(thumb)
+        return result
+
+    monkeypatch.setattr(media, "decode", delay_first)
+    try:
+        w.lib.list.setCurrentRow(0)
+        assert w.current_id == first and started[True].wait(5)
+        material(w, "physical_photo").findChild(QPushButton, "tile").click()
+        assert started[False].wait(5)
+        w.lib.list.setCurrentRow(1)
+        assert w.current_id == second and not w.preview_sizes
+        material(w, "physical_photo").findChild(QPushButton, "tile").click()
+        thumb = material(w, "physical_photo").findChild(media.Canvas)
+        deadline = monotonic() + 5
+        while (thumb.text() or w.proof.canvas.text()) and monotonic() < deadline:
+            QTest.qWait(10)
+        for canvas in (thumb, w.proof.canvas):
+            assert canvas.pixmap().toImage().pixelColor(2, 2) == QColor("maroon")
+        assert not returned
+    finally:
+        release.set()
+    check_thumbnails(w, second, proofs[second], invoice=False)
+    assert sorted(returned) == [False, True]
+    assert "电源适配器" in w.proof.heading.text() and "18.00" in w.proof.heading.text()
+    assert w.proof.path.read_bytes() == proofs[second]["physical_photo"].read_bytes()
+    assert w.proof.canvas.pixmap().toImage().pixelColor(2, 2) == QColor("maroon")
+
+
+def test_readiness_text_and_keyboard_file_menus(
+    window: Workbench, proofs: dict[int, dict[str, Path]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    w = window
+    first, second = proofs
+    role = Qt.ItemDataRole.AccessibleTextRole
+    assert not material_tag(w.rows[first], compact=False)
+    assert "材料齐备" in w.lib.list.item(0).data(role)
+    assert material_tag(w.rows[second], compact=True) == "缺发票"
+    assert "缺发票" in w.lib.list.item(1).data(role)
+    assert w.lib.export_button.isVisible() and w.lib.export_button.isEnabled()
+    opened: list[Path] = []
+    monkeypatch.setattr(w.commands.desktop, "open_file", opened.append)
+
+    extra = png(tmp_path, "green")
+    for count in (1, 2):
+        if count == 2:
+            w.attach(first, types(w)["physical_photo"], [extra])
+        QApplication.processEvents()
+        tile = material(w, "physical_photo")
+        buttons = tile.findChildren(QPushButton, "fileMenu")
+        assert len(buttons) == count
+        for button in buttons:
+            assert "PNG" not in button.text() and "实物照片" in button.accessibleName()
+            assert button.focusPolicy() & Qt.FocusPolicy.TabFocus
+            w.activateWindow()
+            QApplication.processEvents()
+            button.setFocus()
+            assert button.isVisible() and button.hasFocus()
+            QTest.keyClick(button, Qt.Key.Key_Space)
+            menu = button.menu()
+            assert menu is QApplication.activePopupWidget()
+            if menu.activeAction() is None:
+                QTest.keyClick(menu, Qt.Key.Key_Down)
+            QTest.keyClick(menu, Qt.Key.Key_Return)
+            assert "PNG" in button.toolTip() and str(opened[-1]) in button.toolTip()
+    photo = proofs[first]["physical_photo"].read_bytes()
+    assert [p.read_bytes() for p in opened] == [photo, photo, extra.read_bytes()]
 
 
 def test_continuous_entry_selection_validation_and_template(window: Workbench) -> None:
@@ -135,6 +337,7 @@ def test_pending_undo_export_and_optional_submission(
         w.attach(key, kinds[code], [png(tmp_path, color)])
     assert len(s.export.preflight(bid)) == 1
     w.switch(PENDING)
+    assert material_tag(w.rows[key], compact=False) == "缺支付图"
     payment = png(tmp_path, "yellow")
     sizes = w.splitter.sizes()
     w.attach(key, kinds["payment_screenshot"], [payment])
@@ -186,6 +389,8 @@ def test_multiple_payments_expiry_and_force_export(window: Workbench, tmp_path: 
         assert s.merge.auto_generate(key)
     assert len(s.attachments.list_attachments(key)) == 5
     w.attach(key, kinds["payment_screenshot"], [png(tmp_path, "cyan")])
+    assert material_tag(w.rows[key], compact=True) == "待拼图"
+    assert "缺" not in w.lib.list.currentItem().data(Qt.ItemDataRole.AccessibleTextRole)
     assert not s.submission.calculate(key).is_ready
     assert not s.merge.auto_generate(key)
     forced = s.export.export_batch(w.scope, tmp_path / "force", force=True)

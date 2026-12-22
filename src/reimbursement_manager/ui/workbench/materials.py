@@ -42,6 +42,7 @@ class MaterialTile(QFrame):
         if not derived:
             add = button("＋", "link")
             add.setToolTip("添加" + title)
+            add.setAccessibleName("添加" + title)
             add.clicked.connect(lambda: self.pick.emit(item_id, kind))
             line.addWidget(add)
         layout.addLayout(line)
@@ -49,6 +50,7 @@ class MaterialTile(QFrame):
             empty = button("＋  添加" if required else "＋", "tile")
             empty.setFixedHeight(84)
             empty.setToolTip("点击选择，也可拖入或按 Ctrl+V 粘贴")
+            empty.setAccessibleName("添加" + title)
             empty.clicked.connect(lambda: self.pick.emit(item_id, kind))
             layout.addWidget(empty)
         for index, entry in enumerate(records, 1):
@@ -56,34 +58,39 @@ class MaterialTile(QFrame):
             view = QPushButton()
             view.setObjectName("tile")
             view.setFixedHeight(84)
-            view.setToolTip(entry.stored_filename)
+            caption = f"{title} {index}/{len(records)}" if len(records) > 1 else title
+            view.setAccessibleName("预览" + caption)
             view.setCursor(Qt.CursorShape.PointingHandCursor)
             if missing:
+                location = entry.relative_path
                 view.setText("文件缺失")
                 view.setEnabled(False)
             else:
+                path = services.storage.resolve_relative_path(entry.relative_path)
+                location = str(path)
                 canvas = Canvas(pool, thumb=True)
                 inner = QVBoxLayout(view)
                 inner.setContentsMargins(0, 0, 0, 0)
                 inner.addWidget(canvas)
-                canvas.load(services.storage.resolve_relative_path(entry.relative_path))
+                canvas.load(path)
                 view.clicked.connect(lambda _=False, a=entry.id: self.view.emit(item_id, a))
+            details = f"{entry.file_extension.lstrip('.').upper()} · {entry.original_filename}\n{location}"
+            view.setToolTip(details)
             layout.addWidget(view)
-            prefix = f"{index}/{len(records)}  ·  " if len(records) > 1 else ""
-            actions = button(f"{prefix}{entry.file_extension[1:].upper()}    更多 …", "link")
-            actions.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            actions.setToolTip(entry.original_filename + " · 打开、定位或移除")
-            actions.clicked.connect(lambda _=False, a=entry.id, b=actions: self.menu(a, b))
-            layout.addWidget(actions)
+            single = len(records) == 1
+            actions = button("···" if single else f"{index}/{len(records)}  ···", "fileMenu")
+            actions.setAccessibleName(caption + "附件操作")
+            actions.setToolTip("打开原件、打开所在目录或移除附件\n" + details)
+            menu = QMenu(actions)
+            for text in ("打开原件", "打开所在目录", "移除附件"):
+                menu.addAction(text)
+            menu.triggered.connect(lambda action, a=entry.id: self.action.emit(item_id, a, action.text()))
+            actions.setMenu(menu)
+            if single:
+                line.addWidget(actions)
+            else:
+                layout.addWidget(actions, 0, Qt.AlignmentFlag.AlignRight)
         layout.addStretch()
-
-    def menu(self, attachment_id: int, sender: QPushButton) -> None:
-        menu = QMenu(self)
-        for text in ("打开原件", "打开所在目录", "移除附件"):
-            menu.addAction(text)
-        selected = menu.exec(sender.mapToGlobal(sender.rect().bottomLeft()))
-        if selected:
-            self.action.emit(self.item_id, attachment_id, selected.text())
 
     def mark(self, enabled: bool) -> None:
         self.setProperty("over", enabled)

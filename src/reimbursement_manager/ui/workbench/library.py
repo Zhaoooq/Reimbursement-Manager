@@ -13,12 +13,11 @@ from reimbursement_manager.database.models import ReimbursementBatch
 from reimbursement_manager.domain import ReimbursementStatus
 from reimbursement_manager.services.workbench_service import Row
 from reimbursement_manager.ui.workbench.editor import button, label, money
-from reimbursement_manager.ui.workbench.listing import ItemList
+from reimbursement_manager.ui.workbench.listing import STATUS, ItemList
 
 ALL = -1
 PENDING = 0
 ROLE = Qt.ItemDataRole.UserRole
-STATUS = {"collecting": "收集中", "submitted": "已提交", "reimbursed": "已报销", "archived": "已归档"}
 
 
 class Library(QObject):
@@ -195,9 +194,15 @@ class Library(QObject):
                 item = row.item
                 entry = QListWidgetItem(item.name)
                 entry.setData(ROLE, item_id)
-                missing = "、".join(row.missing or row.final_missing) or "齐备"
-                entry.setToolTip(f"{batches[item.batch_id].name}  /  {item.sequence_number:03d}  {item.name}\n"
-                                 f"{missing}   ·   {money(item.total_amount_cents)}")
+                readiness = "材料齐备"
+                if row.missing:
+                    readiness = "缺" + "、".join(row.missing)
+                elif row.final_missing:
+                    readiness = "待拼图 · " + "、".join(row.final_missing)
+                details = (f"{batches[item.batch_id].name}  /  {item.sequence_number:03d}  {item.name}\n"
+                           f"{readiness}   ·   {STATUS[item.status]}   ·   {money(item.total_amount_cents)}")
+                entry.setToolTip(details)
+                entry.setData(Qt.ItemDataRole.AccessibleTextRole, details)
                 self.list.addItem(entry)
                 if item_id == selected:
                     self.list.setCurrentItem(entry)

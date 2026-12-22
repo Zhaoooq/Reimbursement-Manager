@@ -18,8 +18,8 @@ from reimbursement_manager.services.invoice_service import read_invoice
 from reimbursement_manager.services.workbench_service import ImportResult, Row, WorkbenchService
 from reimbursement_manager.ui.workbench.commands import Commands
 from reimbursement_manager.ui.workbench.editor import Editor, button, label, money
-from reimbursement_manager.ui.workbench.library import ALL, PENDING, STATUS, Library
-from reimbursement_manager.ui.workbench.listing import Colors, NIGHT, style
+from reimbursement_manager.ui.workbench.library import ALL, PENDING, Library
+from reimbursement_manager.ui.workbench.listing import Colors, NIGHT, STATUS, style
 from reimbursement_manager.ui.workbench.materials import Materials
 from reimbursement_manager.ui.workbench.media import ProofView
 
@@ -386,6 +386,7 @@ class Workbench(QMainWindow):
         if not record or record.item_id != self.current_id or not self.flush():
             return
         self.services.undo(record)
+        self.collapse()
         self.refresh_item(record.item_id)
         self.notice(f"{self.rows[record.item_id].item.name} · 已撤销本次添加")
 
@@ -460,6 +461,8 @@ class Workbench(QMainWindow):
     def collapse(self) -> None:
         if self.preview_sizes:
             self.proof.canvas.token += 1
+            self.proof.canvas.clear()
+            self.proof.path = None
             self.pages.setCurrentWidget(self.scroll)
             self.splitter.setSizes(self.preview_sizes)
             self.preview_sizes = []
