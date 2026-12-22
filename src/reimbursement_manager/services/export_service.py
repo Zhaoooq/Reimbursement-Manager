@@ -19,7 +19,7 @@ from reimbursement_manager.services.file_service import FileService
 from reimbursement_manager.services.item_service import ItemNotFoundError
 from reimbursement_manager.services.naming_service import NamingService
 from reimbursement_manager.services.payment_screenshot_merge_service import (
-    current_payment_results,
+    checked_payment_results,
 )
 from reimbursement_manager.services.storage_path_service import StoragePathService
 from reimbursement_manager.services.submission_readiness_service import (
@@ -316,7 +316,7 @@ class ExportService:
                 item.sequence_number, item.name
             )
             item_directory.mkdir()
-            loaded_item, files = self._load_export_files(item.id)
+            loaded_item, files = self._load_export_files(item.id, force=force)
             file_count += len(
                 self._export_item_to_directory(loaded_item, files, item_directory)
             )
@@ -349,6 +349,12 @@ class ExportService:
                 raise ExportCleanupError(
                     temporary_directory, operation_error
                 ) from cleanup_error
+
+    def preflight(self, batch_id: int) -> tuple[IncompleteBatchExportItem, ...]:
+        _, items = self._load_batch_items(batch_id)
+        if not items:
+            raise EmptyBatchExportError(batch_id)
+        return self._find_incomplete_batch_items(items)
 
     def _find_incomplete_batch_items(
         self, items: list[Item]
@@ -423,7 +429,7 @@ class ExportService:
             exported_names.append(filename)
         return exported_names
 
-    def _load_export_files(self, item_id: int) -> tuple[Item, list[_ExportFile]]:
+    def _load_export_files(self, item_id: int, *, force: bool = False) -> tuple[Item, list[_ExportFile]]:
         with self._database.transaction() as session:
             item = ItemRepository(session).get_by_id_with_requirements(item_id)
             if item is None:
@@ -433,9 +439,9 @@ class ExportService:
             files: list[_ExportFile] = []
             for material in build_submission_materials(item.requirements):
                 if material.merged_payment:
-                    results = current_payment_results(
-                        item.payment_merge_plan, attachments, material.material_type_id
-                    )
+                    results, reason = checked_payment_results(item, attachments, self._storage_path_service)
+                    if not force and (reason or not all(results)):
+                        raise SubmissionMaterialsIncompleteError((reason or material.name,))
                     files.extend(
                         _ExportFile(result, _export_material_name(material), index)
                         for index, result in enumerate(results, 1) if result is not None

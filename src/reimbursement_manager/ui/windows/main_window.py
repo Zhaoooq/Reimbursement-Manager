@@ -2957,7 +2957,13 @@ class MainWindow(QMainWindow):
         source_layout.addWidget(arrow)
 
         assert payment_id is not None
-        current_results = current_payment_results(item.payment_merge_plan, merged_payments, payment_id)
+        current_results = (
+            self._payment_screenshot_merge_service.current_results(
+                item, [*merged_payments, *(a for group in attachments_by_material.values() for a in group)]
+            )
+            if self._payment_screenshot_merge_service is not None
+            else current_payment_results(item.payment_merge_plan, merged_payments, payment_id)
+        )
         result = QFrame()
         result.setObjectName("mergedPaymentResult")
         result_layout = QVBoxLayout(result)

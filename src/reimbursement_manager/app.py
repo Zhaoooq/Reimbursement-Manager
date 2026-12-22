@@ -11,22 +11,13 @@ from reimbursement_manager.config import AppPaths, AppSettings, is_packaged_runt
 from reimbursement_manager.database import DatabaseManager, upgrade_database
 from reimbursement_manager.database.seed import initialize_default_material_types
 from reimbursement_manager.services import (
-    AttachmentService,
-    BatchService,
-    CompletenessService,
     DashboardService,
-    ExportService,
-    ItemService,
-    PaymentScreenshotMergeService,
     PendingMaterialsService,
     RestoreService,
     LegacyDatabaseMigrationResult,
     LegacyDatabaseMigrationService,
-    StoragePathService,
-    SubmissionReadinessService,
     TemplateService,
     UpdateService,
-    WorkflowService,
 )
 from reimbursement_manager.services.backup_service import BackupService
 from reimbursement_manager.ui.icons import icon_directory
@@ -38,6 +29,9 @@ from reimbursement_manager.ui.single_instance import (
 )
 from reimbursement_manager.ui.ui_trace import install_trace
 from reimbursement_manager.ui.windows import MainWindow
+from reimbursement_manager.ui.workbench.window import Workbench
+from reimbursement_manager.services.workbench_service import WorkbenchService
+from reimbursement_manager.ui.theme import _install_chinese_translations
 from reimbursement_manager.ui.windows.update_dialog import UpdateContext
 from reimbursement_manager.version import __version__
 
@@ -63,7 +57,7 @@ def build_update_context(
     )
 
 
-def report_previous_update(parent: MainWindow) -> None:
+def report_previous_update(parent: Workbench) -> None:
     """Tell the user how the update that relaunched the app ended."""
     result = updater.consume_update_result()
     if result is None:
@@ -135,8 +129,9 @@ def main(
     run_event_loop: bool = True,
     frozen: bool | None = None,
     argv: list[str] | None = None,
+    trial: bool = False,
 ) -> int:
-    """Start the local application and show its service-backed Dashboard."""
+    """Start the local desktop workbench."""
     arguments = list(sys.argv[1:] if argv is None else argv)
     if updater.is_update_invocation(arguments):
         # Installing an update must not touch the database or start Qt.
@@ -147,7 +142,7 @@ def main(
         with single_instance(instance_directory()) as watcher:
             if watcher is None:
                 return 0
-            return _run_window(application, watcher, project_root, frozen, run_event_loop)
+            return _run_window(application, watcher, project_root, frozen, run_event_loop, trial)
     except InstanceStartupError as error:
         logger.exception("Single-instance startup failed")
         QMessageBox.critical(None, "无法启动报销材料管理器", str(error))
@@ -160,67 +155,46 @@ def _run_window(
     project_root: Path | None,
     frozen: bool | None,
     run_event_loop: bool,
+    trial: bool = False,
 ) -> int:
     settings, _legacy_migration_result = initialize_runtime_database(
         project_root, frozen=frozen
     )
     database = DatabaseManager.from_sqlite_path(settings.database_path)
 
-    completeness_service = CompletenessService(
-        database, StoragePathService(settings.archive_root)
-    )
-    storage_path_service = StoragePathService(settings.archive_root)
-    attachment_service = AttachmentService(database, storage_path_service)
-    item_service = ItemService(database, attachment_service)
-    batch_service = BatchService(database, storage_path_service)
-    submission_readiness_service = SubmissionReadinessService(
-        database, StoragePathService(settings.archive_root)
-    )
-    dashboard_service = DashboardService(
-        database,
-        completeness_service,
-        submission_readiness_service,
-    )
-
+    services = WorkbenchService(database, settings)
+    _install_chinese_translations(application)
     application.setWindowIcon(QIcon(str(icon_directory() / "app.ico")))
     install_trace(application)
     application.setFont(QFont("Microsoft YaHei UI", 9))
-    update_context = build_update_context(settings, frozen=frozen)
+    update_context = None if trial else build_update_context(settings, frozen=frozen)
     if update_context is not None:
         # The update that just restarted us left its download and staging copy.
         updater.cleanup_update_workspace(update_context.updates_directory)
-    window = MainWindow(
-        dashboard_service,
-        batch_service,
-        item_service,
-        completeness_service,
-        TemplateService(database),
-        attachment_service,
-        PaymentScreenshotMergeService(
-            database, StoragePathService(settings.archive_root)
-        ),
-        submission_readiness_service,
-        export_service=ExportService(
-            database,
-            StoragePathService(settings.archive_root),
-            submission_readiness_service=submission_readiness_service,
-        ),
-        pending_materials_service=PendingMaterialsService(
-            item_service,
-            completeness_service,
-            submission_readiness_service,
-        ),
-        backup_service=BackupService(database, settings),
-        restore_service=RestoreService(database, settings),
-        workflow_service=WorkflowService(database, submission_readiness_service),
-        update_context=update_context,
-    )
+
+    def management() -> MainWindow:
+        return MainWindow(
+            DashboardService(database, services.collection, services.submission),
+            services.batches, services.items, services.collection, services.templates,
+            services.attachments, services.merge, services.submission,
+            export_service=services.export,
+            pending_materials_service=PendingMaterialsService(
+                services.items, services.collection, services.submission),
+            backup_service=BackupService(database, settings),
+            restore_service=RestoreService(database, settings),
+            workflow_service=services.workflow, update_context=update_context,
+        )
+
+    window = Workbench(services, settings.paths.config_dir, management)
+    if trial:
+        window.setWindowTitle("豹销 BaoGo   ·   独立试用版")
     try:
         if not run_event_loop:
             return 0
         watcher.fileChanged.connect(lambda _path: activate_window(window))
         window.show()
-        report_previous_update(window)
+        if not trial:
+            report_previous_update(window)
         return application.exec()
     finally:
         window.close()

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from reimbursement_manager.database import DatabaseManager
-from reimbursement_manager.database.models import Attachment, MaterialRequirement
+from reimbursement_manager.database.models import Attachment, Item
 from reimbursement_manager.database.repositories import (
     AttachmentRepository,
     ItemRepository,
@@ -51,43 +51,46 @@ class CompletenessService:
                 raise ItemNotFoundError(item_id)
 
             attachment_repository = AttachmentRepository(session)
-            available_material_type_ids: set[int] = set()
-            for attachment in attachment_repository.list_by_item(item_id):
-                health = self._get_attachment_health(attachment)
-                if attachment.health is not health:
-                    attachment.health = health
-                    attachment_repository.update(attachment)
-                if not attachment.is_derived and health is AttachmentHealth.OK:
-                    available_material_type_ids.add(attachment.material_type_id)
+            return self.evaluate(item, attachment_repository.list_by_item(item_id))
 
-            required_requirements = [
-                requirement
-                for requirement in item.requirements
-                if requirement.required
-            ]
-            missing = tuple(
-                MissingMaterial(
-                    material_type_id=requirement.material_type_id,
-                    code=requirement.material_type.code,
-                    name=requirement.material_type.name,
-                )
-                for requirement in required_requirements
-                if requirement.material_type_id not in available_material_type_ids
+    def evaluate(self, item: Item, attachments: list[Attachment]) -> CompletenessResult:
+        """Update attachment health on the supplied, transaction-bound records."""
+        available_material_type_ids: set[int] = set()
+        for attachment in attachments:
+            health = self._get_attachment_health(attachment)
+            if attachment.health is not health:
+                attachment.health = health
+            if not attachment.is_derived and health is AttachmentHealth.OK:
+                available_material_type_ids.add(attachment.material_type_id)
+
+        required_requirements = [
+            requirement
+            for requirement in item.requirements
+            if requirement.required
+        ]
+        missing = tuple(
+            MissingMaterial(
+                material_type_id=requirement.material_type_id,
+                code=requirement.material_type.code,
+                name=requirement.material_type.name,
             )
-            required_count = len(required_requirements)
-            completed_count = required_count - len(missing)
-            percentage = (
-                100
-                if required_count == 0
-                else completed_count * 100 // required_count
-            )
-            return CompletenessResult(
-                required_count=required_count,
-                completed_count=completed_count,
-                percentage=percentage,
-                is_complete=not missing,
-                missing=missing,
-            )
+            for requirement in required_requirements
+            if requirement.material_type_id not in available_material_type_ids
+        )
+        required_count = len(required_requirements)
+        completed_count = required_count - len(missing)
+        percentage = (
+            100
+            if required_count == 0
+            else completed_count * 100 // required_count
+        )
+        return CompletenessResult(
+            required_count=required_count,
+            completed_count=completed_count,
+            percentage=percentage,
+            is_complete=not missing,
+            missing=missing,
+        )
 
     def _get_attachment_health(self, attachment: Attachment) -> AttachmentHealth:
         try:

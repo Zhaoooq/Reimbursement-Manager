@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Iterable
+from tempfile import TemporaryDirectory
 
 from sqlalchemy.orm import Session
 
@@ -265,6 +266,41 @@ class AttachmentService:
                 raise ItemNotFoundError(item_id)
             return AttachmentRepository(session).list_by_item(item_id)
 
+    def add_clipboard_image(self, item_id: int, material_type_id: int, png: bytes) -> Attachment:
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "粘贴截图.png"
+            source.write_bytes(png)
+            return self.add_attachment(item_id=item_id, material_type_id=material_type_id,
+                                       source_path=source)
+
+    def undo_import(
+        self, item_id: int, added: dict[int, str],
+        previous_plan: list[dict[str, list[str]]] | None,
+        expected_plan: list[dict[str, list[str]]] | None,
+    ) -> None:
+        """Undo just this import and its automatic certificate, including file rollback."""
+        moves: list[AttachmentTrashMove] = []
+        try:
+            with self._database.transaction() as session:
+                item = ItemRepository(session).get_by_id(item_id)
+                if item is None or item.payment_merge_plan != expected_plan:
+                    raise AttachmentServiceError("物品或拼图已改变，请核对附件后手动移除。")
+                repo = AttachmentRepository(session)
+                records = [a for a in repo.list_by_item(item_id) if a.id in added]
+                if {a.id: a.sha256 for a in records} != added:
+                    raise AttachmentServiceError("附件已改变，请核对后手动移除。")
+                for record in records:
+                    path = self._storage_path_service.resolve_relative_path(record.relative_path)
+                    if self._hash_service.calculate_sha256(path) != record.sha256:
+                        raise AttachmentServiceError("文件已在外部修改，无法自动撤销。")
+                moves = self.move_item_attachments_to_trash(session, item_id, only=set(added))
+                for record in records:
+                    repo.delete(record)
+                item.payment_merge_plan = previous_plan
+        except Exception as error:
+            self.restore_item_attachment_moves(moves, error)
+            raise
+
     def get_attachment_path(self, attachment_id: int) -> Path:
         """Return an attachment's current archive path for desktop actions."""
         with self._database.transaction() as session:
@@ -328,7 +364,7 @@ class AttachmentService:
             raise
 
     def move_item_attachments_to_trash(
-        self, session: Session, item_id: int
+        self, session: Session, item_id: int, *, only: set[int] | None = None
     ) -> list[AttachmentTrashMove]:
         """Move an Item's managed files to Trash without changing database rows.
 
@@ -340,6 +376,8 @@ class AttachmentService:
         try:
             attachments = AttachmentRepository(session).list_by_item(item_id)
             for attachment in attachments:
+                if only is not None and attachment.id not in only:
+                    continue
                 try:
                     original_path = self._storage_path_service.resolve_relative_path(
                         attachment.relative_path
@@ -380,12 +418,29 @@ class AttachmentService:
 
     def remove_item_directory_if_empty(self, item: Item, *, previous_name: str | None = None) -> None:
         """Remove an empty item directory after a committed deletion or rename."""
-        item_directory = self._storage_path_service.get_item_directory(
+        self.remove_empty_directory(self.item_directory(item, previous_name))
+
+    def check_move_sources(self, session: Session, item: Item) -> None:
+        for record in AttachmentRepository(session).list_by_item(item.id):
+            path = self._storage_path_service.resolve_relative_path(record.relative_path)
+            if not self._file_service.file_exists(path):
+                raise AttachmentServiceError(f"文件缺失，无法移动：{record.stored_filename}")
+
+    def item_directory(self, item: Item, previous_name: str | None = None) -> Path:
+        return self._storage_path_service.get_item_directory(
             batch_name=item.batch.name,
             batch_date=item.batch.created_at.date(),
             sequence_number=item.sequence_number,
             item_name=previous_name if previous_name is not None else item.name,
         )
+
+    def batch_directory(self, batch: ReimbursementBatch) -> Path:
+        return self._storage_path_service.get_batch_directory(
+            batch_name=batch.name, batch_date=batch.created_at.date()
+        )
+
+    @staticmethod
+    def remove_empty_directory(item_directory: Path) -> None:
         try:
             item_directory.rmdir()
         except FileNotFoundError:

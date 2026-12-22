@@ -1,0 +1,368 @@
+"""Exercise the real workbench, SQLAlchemy services and local file store together."""
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+from PySide6.QtCore import QEventLoop, QMimeData, QPointF, QTimer, Qt, QUrl
+from PySide6.QtGui import QColor, QDropEvent, QImage, QPainter, QPdfWriter
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QInputDialog
+
+from reimbursement_manager.app import initialize_runtime_database
+from reimbursement_manager.database import DatabaseManager
+from reimbursement_manager.domain import ReimbursementStatus
+from reimbursement_manager.domain.enums import WarehouseReceiptChoice
+from reimbursement_manager.domain.payment_merge import MergeGroup
+from reimbursement_manager.services.attachment_service import AttachmentServiceError
+from reimbursement_manager.services.export_service import (
+    ExportTargetExistsError, SubmissionMaterialsIncompleteError,
+)
+from reimbursement_manager.services.invoice_service import parse_invoice
+from reimbursement_manager.services.workbench_service import WorkbenchService
+from reimbursement_manager.ui.workbench.library import ALL, PENDING, ROLE
+from reimbursement_manager.ui.workbench.materials import MaterialTile
+from reimbursement_manager.ui.workbench.window import Workbench
+
+
+@pytest.fixture
+def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Workbench]:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "isolated"))
+    application = QApplication.instance() or QApplication([])
+    settings, _ = initialize_runtime_database(tmp_path)
+    database = DatabaseManager.from_sqlite_path(settings.database_path)
+    services = WorkbenchService(database, settings)
+    services.batches.create_batch(name="实验元件")
+    w = Workbench(services, settings.paths.config_dir, lambda: None)
+    w.resize(1366, 768)
+    w.show()
+    application.processEvents()
+    try:
+        yield w
+    finally:
+        w.editor.dirty = False
+        w.close()
+        w.deleteLater()
+        application.processEvents()
+        database.dispose()
+
+
+def png(root: Path, color: str, *, height: int = 250) -> Path:
+    image = QImage(80, height, QImage.Format.Format_RGB32)
+    image.fill(QColor(color))
+    target = root / (color + ".png")
+    assert image.save(str(target))
+    return target
+
+
+def create(w: Workbench, name: str = "同名模块", price: str = "79.50") -> int:
+    w.begin()
+    w.editor.name.setText(name)
+    w.editor.price.setText(price)
+    assert w.flush(explicit=True)
+    assert w.current_id is not None
+    return w.current_id
+
+
+def types(w: Workbench) -> dict[str, int]:
+    return {r.material_type.code: r.material_type_id for r in w.editor.item.requirements}
+
+
+def settle() -> None:
+    loop = QEventLoop()
+    QTimer.singleShot(100, loop.quit)
+    loop.exec()
+
+
+def test_continuous_entry_selection_validation_and_template(window: Workbench) -> None:
+    w = window
+    w.begin()
+    for number in range(12):
+        w.editor.name.setText("采集模块" if number < 2 else f"物品{number}")
+        w.editor.price.setText("79.50")
+        w.editor.quantity.setText("2")
+        w.editor.merchant.setText("本地商家")
+        w.editor.order.setText(f"采购{number:02d}")
+        assert w.editor.total.text() == "¥159.00"
+        QTest.keyClick(w.editor.quantity, Qt.Key.Key_Return)
+        assert w.creating and not w.editor.name.text()
+    w.cancel()
+    assert len(w.rows) == w.lib.list.count() == 12
+    first, second, *_ = w.rows
+    assert w.current_id == first
+    w.editor.price.clear()
+    w.lib.list.setCurrentRow(1)
+    w.switch(PENDING)
+    assert w.current_id == first and w.scope > 0
+    assert w.editor.error.text() and w.services.items.get_item(first).unit_price_cents == 7950
+    w.editor.price.setText("200")
+    assert w.editor.reminder.isHidden()
+    w.editor.price.setText("200.01")
+    assert not w.editor.reminder.isHidden()
+    assert w.editor.receipt.currentData() == "template"
+    w.editor.receipt.setCurrentIndex(2)
+    w.lib.list.setCurrentRow(1)
+    assert w.current_id == second and w.editor.price.text() == "79.50"
+    assert w.services.items.get_item(first).total_amount_cents == 40002
+    w.switch(PENDING)
+    w.lib.search.setText("采购01")
+    assert w.lib.list.count() == 1 and w.current_id == second
+    assert w.rows[second].item.sequence_number == 2
+    assert w.lib.list.item(0).data(ROLE) == second
+    template = w.services.templates.create_template(
+        "入库", materials={"warehouse_receipt": True, "invoice": True})
+    w.reload(ALL, first)
+    w.editor.template.setCurrentIndex(w.editor.template.findData(template.id))
+    assert w.flush()
+    item = w.services.items.get_item(first)
+    assert item.warehouse_receipt_choice == WarehouseReceiptChoice.EXCLUDED
+    assert [r.material_type.code for r in item.requirements] == ["invoice"]
+    w.editor.name.setFocus()
+    QTest.keyClick(w.editor.name, Qt.Key.Key_Space)
+    assert " " in w.editor.name.text() and not w.preview_sizes
+
+
+def test_pending_undo_export_and_optional_submission(
+    window: Workbench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    w, s = window, window.services
+    bid = w.scope
+    key = create(w)
+    kinds = types(w)
+    for code, color in zip(("physical_photo", "invoice", "order_screenshot"), ("red", "blue", "green")):
+        w.attach(key, kinds[code], [png(tmp_path, color)])
+    assert len(s.export.preflight(bid)) == 1
+    w.switch(PENDING)
+    payment = png(tmp_path, "yellow")
+    sizes = w.splitter.sizes()
+    w.attach(key, kinds["payment_screenshot"], [payment])
+    assert w.current_id == key and w.lib.list.count() == 1 and not w.rows[key].pending
+    assert "同名模块" in w.message.text() and "0" in w.lib.pending.text()
+    assert len(s.attachments.list_attachments(key)) == 5
+    w.undo_button.click()
+    assert "1" in w.lib.pending.text() and w.rows[key].pending
+    assert len(s.attachments.list_attachments(key)) == 3
+    assert s.items.get_item(key).payment_merge_plan is None
+    assert w.splitter.sizes() == sizes
+    w.attach(key, kinds["payment_screenshot"], [payment])
+    w.lib.pending.click()
+    assert not w.lib.list.count()
+    assert "实验元件" in w.lib.empty.widget().findChildren(type(w.message))[1].text()
+    seen = []
+
+    def accept() -> None:
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, QDialog):
+            checkbox = dialog.findChild(QCheckBox)
+            seen.append(checkbox.isChecked())
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path / "zip"))
+    QTimer.singleShot(0, accept)
+    w.commands.export(bid)
+    assert seen == [False]
+    archive = next((tmp_path / "zip").glob("*.zip"))
+    with ZipFile(archive) as bundle:
+        assert len([n for n in bundle.namelist() if "支付截图" in n]) == 1
+    with pytest.raises(ExportTargetExistsError):
+        s.export_batch(bid, archive.parent, zipped=True, force=False, submit=True)
+    assert s.items.get_item(key).status == ReimbursementStatus.COLLECTING
+    s.export_batch(bid, tmp_path / "other", zipped=False, force=False, submit=True)
+    assert s.items.get_item(key).status == ReimbursementStatus.SUBMITTED
+    assert s.batches.list_batches()[0].status == ReimbursementStatus.SUBMITTED
+
+
+def test_multiple_payments_expiry_and_force_export(window: Workbench, tmp_path: Path) -> None:
+    w, s = window, window.services
+    key = create(w, "控制板", "628.00")
+    kinds = types(w)
+    for code, color in zip(("physical_photo", "invoice", "order_screenshot", "payment_screenshot"),
+                           ("red", "green", "yellow", "blue")):
+        w.attach(key, kinds[code], [png(tmp_path, color)])
+    assert s.submission.calculate(key).is_ready
+    for _ in range(2):
+        assert s.merge.auto_generate(key)
+    assert len(s.attachments.list_attachments(key)) == 5
+    w.attach(key, kinds["payment_screenshot"], [png(tmp_path, "cyan")])
+    assert not s.submission.calculate(key).is_ready
+    assert not s.merge.auto_generate(key)
+    forced = s.export.export_batch(w.scope, tmp_path / "force", force=True)
+    assert not list(forced.output_path.rglob("*支付截图*"))
+    assert "新增截图" in forced.report_path.read_text(encoding="utf-8")
+    inputs = s.merge.get_inputs(key)
+    combined = inputs.combined_group()
+    group = MergeGroup(combined.orders, tuple(reversed(combined.payments)))
+    s.merge.generate_groups(key, [group])
+    assert s.submission.calculate(key).is_ready
+    assert s.merge.get_inputs(key).saved_groups == (group,)
+    source = inputs.payments[0].path
+    original = source.read_bytes()
+    source.write_bytes(png(tmp_path, "black").read_bytes())
+    w.check_files()
+    assert w.rows[key].pending
+    with pytest.raises(SubmissionMaterialsIncompleteError):
+        s.export.export_item(key, tmp_path / "invalid")
+    source.write_bytes(original)
+    source.unlink()
+    assert not s.submission.calculate(key).is_ready
+    w.refresh_item(key)
+    assert w.rows[key].pending
+    original_record = next(a for a in s.attachments.list_attachments(key)
+                           if a.sha256 == combined.payments[0])
+    s.attachments.remove_attachment(original_record.id)
+    assert not s.submission.calculate(key).is_ready
+    w.attach(key, kinds["payment_screenshot"], [png(tmp_path, "orange")])
+    assert not s.submission.calculate(key).is_ready
+
+
+def test_cross_batch_rolls_back_files_and_database(
+    window: Workbench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    w, s = window, window.services
+    bid = w.scope
+    first = create(w)
+    w.attach(first, types(w)["invoice"], [png(tmp_path, "orange")])
+    second = create(w)
+    w.attach(second, types(w)["invoice"], [png(tmp_path, "black")])
+    target = s.batches.create_batch(name="另一批次").id
+    before = {p: p.read_bytes() for p in s.storage.archive_root.rglob("*.png")}
+    rename = s.attachments.rename_item_attachments
+
+    def broken(session: object, item: object, name: str) -> list:
+        if item.id == second:
+            raise OSError("locked")
+        return rename(session, item, name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(s.attachments, "rename_item_attachments", broken)
+        with pytest.raises(OSError, match="locked"):
+            s.items.move_item(first, target)
+    assert before == {p: p.read_bytes() for p in s.storage.archive_root.rglob("*.png")}
+    assert s.items.get_item(first).batch_id == bid
+    assert s.items.get_item(second).sequence_number == 2
+    s.items.move_item(first, target)
+    assert s.items.get_item(first).batch_id == target
+    assert s.items.get_item(second).sequence_number == 1
+    attachment = s.attachments.list_attachments(first)[0]
+    assert "另一批次" in attachment.relative_path
+    path = s.attachments.get_attachment_path(attachment.id)
+    assert path.is_file()
+    path.unlink()
+    with pytest.raises(AttachmentServiceError):
+        s.items.move_item(first, bid)
+    assert s.items.get_item(first).batch_id == target
+
+
+def test_pdf_import_preview_paste_and_reopen(
+    window: Workbench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    w = window
+    hints = parse_invoice("销售方名称：商家甲\n*类别*探头 2 件\n价税合计（小写）￥159.00", "文件")
+    assert (hints.name, hints.merchant, hints.total) == ("探头", "商家甲", "159.00")
+    pdf = tmp_path / "票据.pdf"
+    writer = QPdfWriter(str(pdf))
+    writer.setResolution(90)
+    painter = QPainter(writer)
+    painter.fillRect(0, 0, 500, 300, QColor("blue"))
+    painter.end()
+    del writer
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(pdf))])
+    event = QDropEvent(QPointF(2, 3), Qt.DropAction.CopyAction, mime,
+                       Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    w.lib.list.dropEvent(event)
+    assert event.isAccepted() and w.editor.invoice == pdf
+    assert not w.editor.price.text()
+    w.editor.price.setText("10.25")
+    assert w.flush(explicit=True)
+    key = w.current_id
+    assert w.services.attachments.list_attachments(key)[0].original_filename == pdf.name
+    second = create(w, "物品 B")
+    w.attach(key, types(w)["payment_screenshot"], [png(tmp_path, "green")])
+    assert not w.services.attachments.list_attachments(second)
+    monkeypatch.setattr(QInputDialog, "getItem", lambda *args: ("实物照片", True))
+    QApplication.clipboard().setImage(QImage(str(png(tmp_path, "red"))))
+    w.lib.list.setFocus()
+    QTest.keyClick(w.lib.list, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+    assert len(w.services.attachments.list_attachments(second)) == 1
+    w.resize(930, 600)
+    w.splitter.setSizes([178, 405, 341])
+    settle()
+    sizes = w.splitter.sizes()
+    w.choose(key)
+    w.lib.list.setFocus()
+    QTest.keyClick(w.lib.list, Qt.Key.Key_Space)
+    assert w.preview_sizes and "10.25" in w.proof.heading.text()
+    w.choose(second)
+    w.preview_first()
+    settle()
+    assert "物品 B" in w.proof.heading.text()
+    assert w.proof.canvas.pixmap().toImage().pixelColor(1, 1) == QColor("red")
+    QTest.keyClick(w.proof.area, Qt.Key.Key_Escape)
+    assert w.splitter.sizes() == sizes
+    w.toggle_theme()
+    w.close()
+    reopened = Workbench(w.services, tmp_path / "data" / "config", lambda: None)
+    reopened.resize(930, 600)
+    reopened.show()
+    settle()
+    try:
+        assert reopened.dark
+        assert max(abs(x - y) for x, y in zip(reopened.splitter.sizes(), sizes)) < 4
+        assert reopened.rows[key].item.total_amount_cents == 1025
+    finally:
+        reopened.close()
+
+
+def test_same_name_drop_blocked_by_bad_price_and_disk_change(
+    window: Workbench, tmp_path: Path,
+) -> None:
+    w = window
+    first = create(w)
+    second = create(w)
+    w.choose(first)
+    invoice = types(w)["invoice"]
+    tile = next(t for t in w.materials.content.findChildren(MaterialTile) if t.kind == invoice)
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(png(tmp_path, "green")))])
+    event = QDropEvent(QPointF(2, 3), Qt.DropAction.CopyAction, mime,
+                       Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    w.editor.price.clear()
+    tile.dropEvent(event)
+    assert not w.services.attachments.list_attachments(first)
+    w.editor.price.setText("3.50")
+    tile.dropEvent(event)
+    assert w.services.items.get_item(first).unit_price_cents == 350
+    assert not w.services.attachments.list_attachments(second)
+    record, = w.services.attachments.list_attachments(first)
+    path = w.services.attachments.get_attachment_path(record.id)
+    path.write_bytes(b"external edits")
+    with pytest.raises(AttachmentServiceError, match="外部修改"):
+        w.services.undo(w.undo_record)
+    assert path.read_bytes() == b"external edits"
+    path.unlink()
+    w.check_files()
+    assert "发票" in w.rows[first].missing
+
+
+def test_packaged_reopen_preserves_chinese_path_with_spaces_and_percent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = tmp_path / "中文 路径 100% 试用"
+    monkeypatch.setenv("LOCALAPPDATA", str(root))
+    settings, _ = initialize_runtime_database(tmp_path, frozen=True)
+    database = DatabaseManager.from_sqlite_path(settings.database_path)
+    services = WorkbenchService(database, settings)
+    batch = services.batches.create_batch(name="旧报销批次")
+    item = services.items.create_item(batch_id=batch.id, template_id=services.templates.list_templates()[0].id,
+                                      sequence_number=1, name="测试样本", quantity=2, unit_price_cents=7950)
+    database.dispose()
+    reopened, _ = initialize_runtime_database(tmp_path, frozen=True)
+    db = DatabaseManager.from_sqlite_path(reopened.database_path)
+    try:
+        assert WorkbenchService(db, reopened).items.get_item(item.id).total_amount_cents == 15900
+        assert list(root.rglob("*.db")) == [settings.database_path]
+    finally:
+        db.dispose()

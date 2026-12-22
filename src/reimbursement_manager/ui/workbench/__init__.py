@@ -1,0 +1,1 @@
+"""BaoGo desktop workbench."""

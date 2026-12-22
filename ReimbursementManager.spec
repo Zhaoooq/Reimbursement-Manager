@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import ssl
 
 
@@ -37,8 +38,9 @@ _rejected_ca_bundle = Path(ssl.__file__).parent / "codex-rejected-cas.pem"
 if _rejected_ca_bundle.is_file():
     datas.append((str(_rejected_ca_bundle), "."))
 
+entry = "trial_entry.py" if os.environ.get("BAOGO_TRIAL_BUILD") == "1" else "build_entry.py"
 a = Analysis(
-    [str(PROJECT_ROOT / "scripts" / "build_entry.py")],
+    [str(PROJECT_ROOT / "scripts" / entry)],
     pathex=[str(SOURCE_ROOT)],
     binaries=[],
     datas=datas,

@@ -113,7 +113,7 @@ def test_upgrades_known_old_revision_before_publishing(tmp_path: Path) -> None:
         "sqlalchemy.url",
         URL.create("sqlite+pysqlite", database=str(source.resolve())).render_as_string(
             hide_password=False
-        ),
+        ).replace("%", "%%"),
     )
     command.downgrade(config, INITIAL_REVISION)
 

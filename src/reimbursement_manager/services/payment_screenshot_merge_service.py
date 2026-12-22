@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from PySide6.QtGui import QImage
 from sqlalchemy.orm import Session
 
 from reimbursement_manager.database import DatabaseManager
@@ -103,7 +104,7 @@ class PaymentScreenshotMergeService:
     def get_availability(self, item_id: int) -> MergeAvailability:
         try:
             self.get_inputs(item_id)
-        except (RequiredScreenshotMissingError, UnsupportedMergeSourceError) as error:
+        except (PaymentScreenshotMergeError, OSError, ValueError) as error:
             return MergeAvailability(False, str(error))
         return MergeAvailability(True, "")
 
@@ -140,6 +141,33 @@ class PaymentScreenshotMergeService:
             tuple(MergeGroup.from_dict(entry) for entry in item.payment_merge_plan or ()),
         )
 
+    def current_results(self, item: Item, records: Sequence[Attachment]) -> list[Attachment | None]:
+        return checked_payment_results(item, records, self._storage_path_service)[0]
+
+    def auto_generate(self, item_id: int) -> Attachment | None:
+        """Only run after a completed import, never as a side effect of viewing."""
+        with self._database.transaction() as session:
+            item = ItemRepository(session).get_by_id_with_requirements(item_id)
+            if item is None:
+                raise ItemNotFoundError(item_id)
+            ids = screenshot_ids(item)
+            if ids is None:
+                return None
+            records = AttachmentRepository(session).list_by_item(item_id)
+            if any(sum(not a.is_derived and a.material_type_id == side for a in records) != 1
+                   for side in ids):
+                return None
+            inputs = self._load_inputs(session, item)
+            if len(inputs.saved_groups) > 1 or any(
+                len(group.orders) != 1 or len(group.payments) != 1
+                for group in inputs.saved_groups
+            ):
+                return None
+            current, _ = checked_payment_results(item, records, self._storage_path_service)
+            if current and current[0]:
+                return current[0]
+        return self.generate_groups(item_id, [inputs.combined_group()])[0]
+
     def generate(self, item_id: int) -> Attachment:
         inputs = self.get_inputs(item_id)
         if len(inputs.orders) > 1 and len(inputs.payments) > 1:
@@ -158,6 +186,9 @@ class PaymentScreenshotMergeService:
                 orders = {entry.sha256: entry.path for entry in inputs.orders}
                 payments = {entry.sha256: entry.path for entry in inputs.payments}
                 self._validate_groups(groups, orders, payments)
+                if any(self._hash_service.calculate_sha256(s.path) != s.sha256
+                       for s in (*inputs.orders, *inputs.payments)):
+                    raise PaymentScreenshotMergeError("无法读取原图，归档内容已更改，请移除旧记录并重新添加。")
 
                 payment = MaterialTypeRepository(session).get_by_code(PAYMENT_SCREENSHOT_CODE)
                 assert payment is not None
@@ -175,8 +206,8 @@ class PaymentScreenshotMergeService:
                 count = sum(a.is_derived for a in attachments)
                 for group in groups:
                     previous = reusable.get(group.key)
-                    if regrouped and previous is not None and self._file_service.file_exists(
-                        self._storage_path_service.resolve_relative_path(previous.relative_path)
+                    if regrouped and previous is not None and matches_archive(
+                        previous, self._storage_path_service
                     ):
                         results.append(previous)
                         continue
@@ -205,6 +236,9 @@ class PaymentScreenshotMergeService:
                         file_extension=".png", file_size=self._file_service.get_file_size(path),
                         sha256=self._hash_service.calculate_sha256(path),
                     )))
+                if any(self._hash_service.calculate_sha256(s.path) != s.sha256
+                       for s in (*inputs.orders, *inputs.payments)):
+                    raise PaymentScreenshotMergeError("拼图期间原图发生改变，请重新核对。")
                 item.payment_merge_plan = [group.as_dict() for group in groups]
         except Exception as error:
             for path in outputs:
@@ -232,6 +266,63 @@ class PaymentScreenshotMergeService:
                 seen.add(digest)
         if seen != orders.keys() | payments.keys():
             raise PaymentScreenshotMergeError("还有截图未分组，请重新打开多图拼接，确认所有原图。")
+
+
+def screenshot_ids(item: Item) -> tuple[int, int] | None:
+    ids = {r.material_type.code: r.material_type_id for r in item.requirements if r.required}
+    if ORDER_SCREENSHOT_CODE not in ids or PAYMENT_SCREENSHOT_CODE not in ids:
+        return None
+    return ids[ORDER_SCREENSHOT_CODE], ids[PAYMENT_SCREENSHOT_CODE]
+
+
+def matches_archive(record: Attachment, storage: StoragePathService) -> bool:
+    try:
+        path = storage.resolve_relative_path(record.relative_path)
+        return HashService().calculate_sha256(path) == record.sha256
+    except (OSError, ValueError):
+        return False
+
+
+def checked_payment_results(
+    item: Item, records: Sequence[Attachment], storage: StoragePathService,
+) -> tuple[list[Attachment | None], str]:
+    """Readiness and even forced export must agree about obsolete certificates."""
+    ids = screenshot_ids(item)
+    if not ids:
+        return [], ""
+    plan = item.payment_merge_plan
+    results = current_payment_results(plan, records, ids[1])
+    empty = [None] * (len(results) or 1)
+    if not plan and not any(results):
+        return empty, ""
+    sources = [[a for a in records if a.material_type_id == side and not a.is_derived
+                and a.file_extension.lower() in IMAGE_EXTENSIONS] for side in ids]
+    if any(not matches_archive(a, storage) for side in sources for a in side):
+        return empty, "原图缺失或已变更"
+    if plan is not None:
+        for side, key in zip(sources, ("orders", "payments")):
+            assigned = [digest for group in plan for digest in group[key]]
+            actual = {a.sha256 for a in side}
+            if actual - set(assigned):
+                return empty, "新增截图待拼接"
+            if len(assigned) != len(actual) or set(assigned) != actual:
+                return empty, "原图缺失或已变更"
+    else:
+        # Older databases did not record source hashes on the output. Only
+        # accept a legacy certificate if its pixels still match the originals.
+        if any(len(side) != 1 for side in sources):
+            return empty, "请核对旧凭证"
+        try:
+            paths = [storage.resolve_relative_path(side[0].relative_path) for side in sources]
+            expected = ImageMergeService.render_columns([paths[0]], [paths[1]])
+            saved = results[0]
+            if saved is None or QImage(str(storage.resolve_relative_path(saved.relative_path))).convertToFormat(
+                expected.format()
+            ) != expected:
+                return empty, "请核对旧凭证"
+        except (ValueError, OSError):
+            return empty, "请核对旧凭证"
+    return [a if a and matches_archive(a, storage) else None for a in results], ""
 
 
 def current_payment_results(

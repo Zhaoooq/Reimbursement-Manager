@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from reimbursement_manager.database import DatabaseManager
@@ -223,6 +224,50 @@ class ItemService:
         """List Items matching the simple all-items page search query."""
         with self._database.transaction() as session:
             return ItemRepository(session).search(query)
+
+    def move_item(self, item_id: int, target_batch_id: int) -> Item:
+        """Append to the destination, closing source gaps under the same transaction."""
+        storage = self._attachment_service
+        if storage is None:
+            raise ItemServiceError("归档服务不可用，无法移动物品。")
+        moves: list[ItemStorageRename] = []
+        previous: list[Path] = []
+        try:
+            with self._database.transaction() as session:
+                repo = ItemRepository(session)
+                item = self._require_loaded_item(repo, item_id)
+                target = BatchRepository(session).get_by_id(target_batch_id)
+                if target is None:
+                    raise BatchNotFoundError(target_batch_id)
+                if item.batch_id == target.id:
+                    raise ItemServiceError("请选择另一个批次。")
+                if any(value.status != ReimbursementStatus.COLLECTING
+                       for value in (item, item.batch, target)):
+                    raise ItemServiceError("只可在收集中的批次之间移动未提交的物品。")
+                source = item.batch
+                if storage.batch_directory(source) == storage.batch_directory(target):
+                    raise ItemServiceError("两个批次的归档目录相同，请选择其他批次。")
+                others = sorted((i for i in repo.list_by_batch(source.id) if i.id != item_id),
+                                key=lambda i: i.sequence_number)
+                number = max((i.sequence_number for i in repo.list_by_batch(target.id)), default=0) + 1
+                changes = [(item, target, number)]
+                changes.extend((other, source, index) for index, other in enumerate(others, 1)
+                               if other.sequence_number != index)
+                for record, batch, seq in changes:
+                    # Keep the original path information for post-commit cleanup.
+                    previous.append(storage.item_directory(record))
+                    storage.check_move_sources(session, record)
+                    record.batch = batch
+                    record.batch_id = batch.id
+                    record.sequence_number = seq
+                    moves.extend(storage.rename_item_attachments(session, record, record.name))
+                    session.flush()
+        except Exception as error:
+            storage.restore_item_storage_renames(moves, error)
+            raise
+        for original in previous:
+            storage.remove_empty_directory(original)
+        return item
 
     def allocate_sequence(self, batch_id: int) -> int:
         """Return the sequence number for a new Item, closing old gaps first.

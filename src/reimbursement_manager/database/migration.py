@@ -20,11 +20,13 @@ def upgrade_database(*, project_root: Path, database_path: Path) -> None:
     config_path = alembic_config_path()
     migration_path = migration_scripts_path()
     config = Config(str(config_path))
-    config.set_main_option("script_location", str(migration_path))
+    config.set_main_option("script_location", str(migration_path).replace("%", "%%"))
     database_url = URL.create(
         "sqlite+pysqlite", database=str(resolved_database_path)
     )
     config.set_main_option(
-        "sqlalchemy.url", database_url.render_as_string(hide_password=False)
+        # SQLAlchemy 2.1 percent-encodes Windows paths. ConfigParser treats
+        # each unescaped percent as the start of an interpolation.
+        "sqlalchemy.url", database_url.render_as_string(hide_password=False).replace("%", "%%")
     )
     command.upgrade(config, "head")

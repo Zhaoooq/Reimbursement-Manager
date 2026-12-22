@@ -17,6 +17,16 @@ class ItemRepository(_Repository[Item]):
     def __init__(self, session: Session) -> None:
         super().__init__(session, Item)
 
+    def list_with_materials(self) -> list[Item]:
+        statement = select(Item).order_by(Item.id).options(
+            selectinload(Item.attachments),
+            selectinload(Item.requirements).selectinload(MaterialRequirement.material_type),
+        )
+        items = list(self._session.scalars(statement))
+        for item in items:
+            item.requirements.sort(key=lambda r: (r.sort_order, r.id))
+        return items
+
     def list_by_batch(self, batch_id: int) -> list[Item]:
         statement = (
             select(Item)
