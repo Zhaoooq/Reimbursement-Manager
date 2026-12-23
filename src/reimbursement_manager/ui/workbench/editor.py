@@ -380,9 +380,17 @@ class Editor(QWidget):
         self.name.setCursorPosition(0)
         self.price.setPlaceholderText("单价未记录" if item and item.unit_price_cents is None else "单价 ¥")
         cents = item.unit_price_cents if item else None
-        self.price.setText(f"{cents // 100}.{cents % 100:02d}" if cents is not None else hints.total if hints else "")
-        self.quantity.setText(str(item.quantity) if item else "1")
-        self.order.setText((item.order_number or "") if item else "")
+        self.price.setText(
+            f"{cents // 100}.{cents % 100:02d}"
+            if cents is not None
+            else (hints.unit_price or hints.total) if hints else ""
+        )
+        self.quantity.setText(
+            str(item.quantity)
+            if item
+            else str(hints.quantity) if hints and hints.quantity >= 1 else "1"
+        )
+        self.order.setText((item.order_number or "") if item else hints.order_number if hints else "")
         self.order.setCursorPosition(0)
         self.merchant.setText((item.merchant or "") if item else hints.merchant if hints else "")
         self.merchant.setCursorPosition(0)
@@ -402,7 +410,11 @@ class Editor(QWidget):
                                 if any(m.material_type.code == "invoice" for m in t.materials)), template_id)
         self.template.setCurrentIndex(max(0, self.template.findData(template_id)))
         self.receipt.setCurrentIndex(self.receipt.findData(item.warehouse_receipt_choice.value if item else "template"))
-        self.purchased.setText(item.purchase_date.isoformat() if item and item.purchase_date else "")
+        self.purchased.setText(
+            item.purchase_date.isoformat()
+            if item and item.purchase_date
+            else hints.purchase_date if hints else ""
+        )
         self.platform.setText(item.platform or "" if item else "")
         self.notes.setPlainText(item.notes or "" if item else "")
         self.extra.hide()
@@ -410,8 +422,11 @@ class Editor(QWidget):
         self.invoice_button.setVisible(bool(invoice))
         self.hints.setVisible(bool(hints))
         if hints:
-            self.hints.setText(("已按价税合计预填 1 件，请核对明细和金额。" if hints.total else
-                                "未读出合计，请手动填写单价。") + "\n" + hints.details)
+            if hints.total:
+                lead = f"已按价税合计预填 {hints.quantity} 件，请核对明细和金额。"
+            else:
+                lead = "未读出合计，请手动填写单价。"
+            self.hints.setText(f"{lead}\n{hints.details}" if hints.details else lead)
         self.move_btn.setVisible(bool(item and item.status == ReimbursementStatus.COLLECTING))
         self.more.setVisible(bool(item))
         self.again.setVisible(not item and not invoice)
