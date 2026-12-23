@@ -20,6 +20,9 @@ from reimbursement_manager.ui.workbench.chrome import (
 )
 from reimbursement_manager.ui.workbench.editor import button, label, money
 from reimbursement_manager.ui.workbench.listing import STATUS, ItemList, warehouse_pending
+from reimbursement_manager.ui.workbench.settings_dialog import (
+    SECTION_OVERVIEW, SECTION_SETTINGS, SECTION_TEMPLATES,
+)
 
 ALL = -1
 PENDING = 0
@@ -98,7 +101,7 @@ class Library(QObject):
     scope_changed = Signal(int)
     selected = Signal(int)
     export = Signal(int)
-    admin = Signal(int)
+    admin = Signal(object)
     create_requested = Signal()
     import_pdf_requested = Signal()
 
@@ -282,17 +285,18 @@ class Library(QObject):
 
     def _open_settings_menu(self) -> None:
         menu = QMenu(self.settings_btn)
+        menu.setObjectName("workbenchMenu")
         templates = menu.addAction("材料模板")
         settings = menu.addAction("设置与备份")
         menu.addSeparator()
-        dashboard = menu.addAction("首页统计")
+        overview = menu.addAction("数据概览")
         chosen = menu.exec(self.settings_btn.mapToGlobal(self.settings_btn.rect().bottomLeft()))
         if chosen is templates:
-            self.admin.emit(4)
+            self.admin.emit(SECTION_TEMPLATES)
         elif chosen is settings:
-            self.admin.emit(5)
-        elif chosen is dashboard:
-            self.admin.emit(0)
+            self.admin.emit(SECTION_SETTINGS)
+        elif chosen is overview:
+            self.admin.emit(SECTION_OVERVIEW)
 
     def _open_add_menu(self) -> None:
         menu = QMenu(self.add_button)

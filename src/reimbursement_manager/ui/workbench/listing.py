@@ -26,7 +26,7 @@ def style(c: Colors) -> str:
     return f"""
     QWidget {{
         color:{c.ink};
-        font-family:"Microsoft YaHei UI","Segoe UI",sans-serif;
+        font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;
         font-size:13px;
         background:transparent;
     }}
@@ -35,22 +35,27 @@ def style(c: Colors) -> str:
         background:{c.card};
         border:1px solid {c.line_strong};
         border-radius:8px;
-        padding:4px;
+        padding:5px;
         outline:none;
     }}
     QMenu::item, QComboBox QAbstractItemView::item {{
-        padding:6px 14px;
-        border-radius:5px;
+        padding:7px 16px;
+        border-radius:6px;
         color:{c.ink};
+        font-size:12px;
+        font-weight:500;
     }}
     QMenu::item:selected, QComboBox QAbstractItemView::item:selected {{
-        background:{c.selected};
+        background:{c.hover if not c.dark else c.selected};
         color:{c.ink};
+    }}
+    QMenu::item:disabled {{
+        color:{c.subtle};
     }}
     QMenu::separator {{
         height:1px;
         background:{c.line};
-        margin:4px 8px;
+        margin:5px 8px;
     }}
     QFrame#topBar {{
         background:{c.titlebar};

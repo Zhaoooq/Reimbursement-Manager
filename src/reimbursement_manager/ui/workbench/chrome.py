@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPaintEvent, QPen, QPixmap,
 )
-from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import (
+    QComboBox, QLabel, QLayout, QLayoutItem, QPushButton, QSizePolicy, QWidget,
+)
 
 
 @dataclass(frozen=True)
@@ -162,6 +164,71 @@ def draw_grid(p: QPainter, rect: QRectF, color: str) -> None:
                   Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     for x, y in ((3, 3), (14, 3), (14, 14), (3, 14)):
         p.drawRoundedRect(QRectF(x, y, 7, 7), 1.4, 1.4)
+    p.restore()
+
+
+def draw_layers(p: QPainter, rect: QRectF, color: str) -> None:
+    """Stacked checklist/template cards icon for Material Templates."""
+    p.save()
+    p.translate(rect.topLeft())
+    p.scale(rect.width() / 24.0, rect.height() / 24.0)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(color), 2.0, Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    top = QPainterPath()
+    top.moveTo(12.0, 3.0)
+    top.lineTo(21.0, 7.8)
+    top.lineTo(12.0, 12.6)
+    top.lineTo(3.0, 7.8)
+    top.closeSubpath()
+    p.drawPath(top)
+    mid = QPainterPath()
+    mid.moveTo(3.0, 12.5)
+    mid.lineTo(12.0, 17.2)
+    mid.lineTo(21.0, 12.5)
+    p.drawPath(mid)
+    bot = QPainterPath()
+    bot.moveTo(3.0, 17.0)
+    bot.lineTo(12.0, 21.5)
+    bot.lineTo(21.0, 17.0)
+    p.drawPath(bot)
+    p.restore()
+
+
+def draw_sliders(p: QPainter, rect: QRectF, color: str) -> None:
+    """Horizontal preference sliders icon for Settings & Backup."""
+    p.save()
+    p.translate(rect.topLeft())
+    p.scale(rect.width() / 24.0, rect.height() / 24.0)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(color), 2.0, Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    # Row 1
+    p.drawLine(QPointF(3.5, 6.5), QPointF(8.0, 6.5))
+    p.drawLine(QPointF(13.0, 6.5), QPointF(20.5, 6.5))
+    p.drawEllipse(QPointF(10.5, 6.5), 2.3, 2.3)
+    # Row 2
+    p.drawLine(QPointF(3.5, 12.0), QPointF(14.0, 12.0))
+    p.drawLine(QPointF(19.0, 12.0), QPointF(20.5, 12.0))
+    p.drawEllipse(QPointF(16.5, 12.0), 2.3, 2.3)
+    # Row 3
+    p.drawLine(QPointF(3.5, 17.5), QPointF(7.0, 17.5))
+    p.drawLine(QPointF(12.0, 17.5), QPointF(20.5, 17.5))
+    p.drawEllipse(QPointF(9.5, 17.5), 2.3, 2.3)
+    p.restore()
+
+
+def draw_chart(p: QPainter, rect: QRectF, color: str) -> None:
+    """Restrained three-bar analytics icon for Data Overview."""
+    p.save()
+    p.translate(rect.topLeft())
+    p.scale(rect.width() / 24.0, rect.height() / 24.0)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(color), 2.0, Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawRoundedRect(QRectF(3.5, 12.5, 4.2, 8.0), 1.2, 1.2)
+    p.drawRoundedRect(QRectF(9.9, 4.5, 4.2, 16.0), 1.2, 1.2)
+    p.drawRoundedRect(QRectF(16.3, 8.5, 4.2, 12.0), 1.2, 1.2)
     p.restore()
 
 
@@ -582,3 +649,85 @@ class FlatComboBox(QComboBox):
         p.drawLine(QPointF(cx - 3.5, cy - 1.6), QPointF(cx, cy + 2.0))
         p.drawLine(QPointF(cx, cy + 2.0), QPointF(cx + 3.5, cy - 1.6))
         p.end()
+
+
+class FlowLayout(QLayout):
+    """Compact wrapping horizontal flow layout for material requirement pills."""
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        h_spacing: int = 6,
+        v_spacing: int = 6,
+    ) -> None:
+        super().__init__(parent)
+        self._items: list[QLayoutItem] = []
+        self._h_spacing = h_spacing
+        self._v_spacing = v_spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item: QLayoutItem) -> None:
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int) -> QLayoutItem | None:
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index: int) -> QLayoutItem | None:
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self) -> Qt.Orientation:
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._do_layout(QRect(0, 0, width, 0), dry_run=True)
+
+    def setGeometry(self, rect: QRect) -> None:
+        super().setGeometry(rect)
+        self._do_layout(rect, dry_run=False)
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        size += QSize(
+            margins.left() + margins.right(),
+            margins.top() + margins.bottom(),
+        )
+        return size
+
+    def _do_layout(self, rect: QRect, *, dry_run: bool) -> int:
+        margins = self.contentsMargins()
+        effective = rect.adjusted(
+            margins.left(), margins.top(), -margins.right(), -margins.bottom()
+        )
+        x = effective.x()
+        y = effective.y()
+        line_height = 0
+        for item in self._items:
+            hint = item.sizeHint()
+            next_x = x + hint.width() + self._h_spacing
+            if next_x - self._h_spacing > effective.right() + 1 and line_height > 0:
+                x = effective.x()
+                y = y + line_height + self._v_spacing
+                next_x = x + hint.width() + self._h_spacing
+                line_height = 0
+            if not dry_run:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x = next_x
+            line_height = max(line_height, hint.height())
+        return y + line_height - rect.y() + margins.bottom()

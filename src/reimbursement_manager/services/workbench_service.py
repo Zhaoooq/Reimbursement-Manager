@@ -16,9 +16,10 @@ from reimbursement_manager.domain.enums import WarehouseReceiptChoice
 from reimbursement_manager.domain.pricing import calculate_total_cents, MAX_SQLITE_INTEGER
 from reimbursement_manager.services import (
     AttachmentService, BatchService, CompletenessService, ExportService, ItemService,
-    PaymentScreenshotMergeService, StoragePathService, SubmissionReadinessService,
+    PaymentScreenshotMergeService, RestoreService, StoragePathService, SubmissionReadinessService,
     TemplateService, WorkflowService,
 )
+from reimbursement_manager.services.backup_service import BackupService
 from reimbursement_manager.services.attachment_service import DuplicateAttachmentError
 from reimbursement_manager.services.payment_screenshot_merge_service import (
     ORDER_SCREENSHOT_CODE, PAYMENT_SCREENSHOT_CODE,
@@ -92,6 +93,7 @@ class ImportResult:
 class WorkbenchService:
     def __init__(self, database: DatabaseManager, settings: AppSettings) -> None:
         self._database = database
+        self.settings = settings
         self.storage = StoragePathService(settings.archive_root)
         self.attachments = AttachmentService(database, self.storage)
         self.items = ItemService(database, self.attachments)
@@ -102,6 +104,8 @@ class WorkbenchService:
         self.merge = PaymentScreenshotMergeService(database, self.storage)
         self.export = ExportService(database, self.storage, submission_readiness_service=self.submission)
         self.workflow = WorkflowService(database, self.submission)
+        self.backup = BackupService(database, settings)
+        self.restore = RestoreService(database, settings)
 
     def list_rows(self) -> dict[int, Row]:
         rows = {}

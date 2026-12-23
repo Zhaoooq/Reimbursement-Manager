@@ -16,22 +16,36 @@ from PySide6.QtWidgets import (
 
 from reimbursement_manager.services.invoice_service import read_invoice
 from reimbursement_manager.services.workbench_service import ImportResult, Row, WorkbenchService
+from reimbursement_manager.ui.windows.update_dialog import UpdateContext
 from reimbursement_manager.ui.workbench.commands import Commands
 from reimbursement_manager.ui.workbench.editor import Editor, button, label, money
 from reimbursement_manager.ui.workbench.library import ALL, PENDING, Library
 from reimbursement_manager.ui.workbench.listing import Colors, NIGHT, STATUS, style
 from reimbursement_manager.ui.workbench.materials import Materials
 from reimbursement_manager.ui.workbench.media import ProofView
+from reimbursement_manager.ui.workbench.settings_dialog import (
+    SECTION_TEMPLATES, SettingsDialog,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class Workbench(QMainWindow):
-    def __init__(self, services: WorkbenchService, config_dir: Path,
-                 management: Callable[[], QMainWindow]) -> None:
+    def __init__(
+        self,
+        services: WorkbenchService,
+        config_dir: Path,
+        management: Callable[[], QMainWindow] | None = None,
+        *,
+        update_context: UpdateContext | None = None,
+        trial: bool = False,
+    ) -> None:
         super().__init__()
         self.services = services
         self.management = management
+        self._update_context = update_context
+        self._trial = trial
+        self._active_settings_dialog: SettingsDialog | None = None
         self.settings = QSettings(str(config_dir / "baogo.ini"), QSettings.Format.IniFormat)
         self.setWindowTitle("豹销 BaoGo   ·   报销工作台")
         self.setAcceptDrops(True)
@@ -150,10 +164,17 @@ class Workbench(QMainWindow):
         if hasattr(self, "batches"):
             self.render_rows()
 
-    def toggle_theme(self) -> None:
-        self.dark = not self.dark
+    def set_dark(self, dark: bool) -> None:
+        if self.dark == dark:
+            return
+        self.dark = dark
         self.apply_style()
         self.settings.setValue("dark", self.dark)
+        if self._active_settings_dialog is not None and self._active_settings_dialog.dark != dark:
+            self._active_settings_dialog.apply_theme(dark)
+
+    def toggle_theme(self) -> None:
+        self.set_dark(not self.dark)
 
     def bind_signals(self) -> None:
         self.lib.scope_changed.connect(self.switch)
@@ -511,27 +532,49 @@ class Workbench(QMainWindow):
         else:
             super().keyPressEvent(event)
 
-    def manage(self, page: int) -> None:
+    def _sync_templates_from_settings(self) -> None:
+        """Immediately reflect template additions/edits/deletions in the workbench."""
+        self.templates = self.services.templates.list_templates()
+        self.rows = self.services.list_rows()
+        if self.current_id not in self.rows:
+            self.current_id = None
+        self.render_rows()
+        if self.current_id is not None and not self.creating:
+            item = self.services.items.get_item(self.current_id)
+            row = self.services.row(item)
+            self.rows[item.id] = row
+            self.editor.bind(
+                item, item.batch_id, item.batch.name + "   ·   " + STATUS[item.status], self.templates
+            )
+            self.materials.show()
+            self.materials.bind(item, row)
+
+    def create_settings_dialog(self, page: int | str = SECTION_TEMPLATES) -> SettingsDialog:
+        """Create a themed v3 Settings & Management modal bound to this workbench."""
+        return SettingsDialog(
+            self.services,
+            dark=self.dark,
+            initial_section=page,
+            on_theme_changed=self.set_dark,
+            on_templates_changed=self._sync_templates_from_settings,
+            update_context=self._update_context,
+            trial=self._trial,
+            parent=self,
+        )
+
+    def manage(self, page: int | str = SECTION_TEMPLATES) -> None:
         if not self.flush():
             return
-        application = QApplication.instance()
-        original = application.styleSheet()
+        dialog = self.create_settings_dialog(page)
+        self._active_settings_dialog = dialog
         try:
-            dialog = QDialog(self)
-            dialog.setWindowTitle("豹销 BaoGo · 管理")
-            layout = QVBoxLayout(dialog)
-            layout.setContentsMargins(0, 0, 0, 0)
-            legacy = self.management()
-            legacy.setMinimumSize(820, 480)
-            legacy.navigation.setCurrentRow(page)
-            legacy.setStyleSheet(application.styleSheet())
-            layout.addWidget(legacy)
-            dialog.resize(self.size())
             dialog.exec()
-            dialog.deleteLater()
         finally:
-            application.setStyleSheet(original)
-        self.reload(self.scope, self.current_id)
+            self._active_settings_dialog = None
+            changed = dialog.changed
+            dialog.deleteLater()
+        if changed:
+            self.reload(self.scope, self.current_id)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self.flush() and not self.commands.confirm("尚未保存", "放弃未保存的编辑并退出？"):
