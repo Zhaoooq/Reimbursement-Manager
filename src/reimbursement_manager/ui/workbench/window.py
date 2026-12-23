@@ -50,7 +50,7 @@ class Workbench(QMainWindow):
         self.commands = Commands(self)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.setHandleWidth(3)
+        self.splitter.setHandleWidth(2)
         self.splitter.addWidget(self.lib.rail)
         self.splitter.addWidget(self.lib.middle)
         self.setup_right()
@@ -61,18 +61,20 @@ class Workbench(QMainWindow):
         stack.addWidget(self.lib.bar)
         stack.addWidget(self.splitter, 1)
         self.setCentralWidget(central)
-        for i in range(3):
-            self.splitter.setStretchFactor(i, 1)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setStretchFactor(2, 0)
         screen = self.screen().availableGeometry()
-        self.resize(min(1380, screen.width() - 16), min(860, screen.height() - 44))
-        self.setMinimumSize(765, 490)
+        self.resize(min(1320, screen.width() - 16), min(840, screen.height() - 44))
+        self.setMinimumSize(780, 490)
         saved = self.settings.value("columns")
         self.splitter.setSizes([int(i) for i in saved] if isinstance(saved, list) and len(saved) == 3
-                               else [160, 490, 350])
+                               else [196, 560, 324])
         self.dark = self.settings.value("dark", False, type=bool)
         self.apply_style()
         self.bind_signals()
         self.reload(int(self.settings.value("scope", -2)))
+        self.lib.list.setFocus()
         self.watch = QTimer(self)
         self.watch.timeout.connect(lambda: self.run(self.check_files))
         self.watch.start(1800)
@@ -98,7 +100,7 @@ class Workbench(QMainWindow):
         self.blank = QWidget()
         blank = QVBoxLayout(self.blank)
         blank.addStretch()
-        blank.addWidget(label("选择物品核对材料", "muted"), 0, Qt.AlignmentFlag.AlignCenter)
+        blank.addWidget(label("选择物品以查看附件", "muted"), 0, Qt.AlignmentFlag.AlignCenter)
         blank.addStretch()
         self.pages.addWidget(self.blank)
         self.scroll = QScrollArea()
@@ -111,8 +113,8 @@ class Workbench(QMainWindow):
         content.setMinimumWidth(0)
         self.scroll.setWidget(content)
         body = QVBoxLayout(content)
-        body.setContentsMargins(14, 11, 14, 18)
-        body.setSpacing(14)
+        body.setContentsMargins(18, 18, 18, 22)
+        body.setSpacing(18)
         self.editor = Editor()
         body.addWidget(self.editor)
         self.materials = Materials(self.services, self.pool)
@@ -120,13 +122,14 @@ class Workbench(QMainWindow):
         body.addStretch()
         self.feedback = QWidget()
         msg = QHBoxLayout(self.feedback)
-        msg.setContentsMargins(10, 6, 10, 9)
+        msg.setContentsMargins(12, 6, 12, 10)
+        msg.setSpacing(6)
         self.message = label("", "hint")
         self.message.setWordWrap(True)
         self.message.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.message.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.undo_button = button("撤销")
-        self.finish = button("完成核对")
+        self.undo_button = button("撤销", "ghostBtn")
+        self.finish = button("完成核对", "ghostBtn")
         self.finish.clicked.connect(lambda: self.switch(PENDING))
         close = button("×", "link")
         close.clicked.connect(self.feedback.hide)
@@ -140,10 +143,10 @@ class Workbench(QMainWindow):
 
     def apply_style(self) -> None:
         colors = NIGHT if self.dark else Colors()
-        self.lib.list.renderer.colors = colors
-        self.lib.theme.setText("切换浅色" if self.dark else "切换深色")
+        self.lib.apply_colors(colors)
+        self.editor.apply_colors(colors)
+        self.materials.set_colors(colors)
         self.setStyleSheet(style(colors))
-        self.lib.list.viewport().update()
         if hasattr(self, "batches"):
             self.render_rows()
 
@@ -157,12 +160,14 @@ class Workbench(QMainWindow):
         self.lib.selected.connect(self.choose)
         self.lib.search.textChanged.connect(self.filter)
         self.lib.theme.clicked.connect(self.toggle_theme)
-        self.lib.create.clicked.connect(lambda: self.begin())
+        self.lib.create_requested.connect(lambda: self.begin())
+        self.lib.import_pdf_requested.connect(lambda: self.run(self.choose_pdf))
         self.lib.admin.connect(self.manage)
         self.editor.commit.connect(lambda: self.flush(explicit=True))
         self.editor.continued.connect(self.continue_entry)
         self.editor.cancel.connect(self.cancel)
         self.editor.invoice_preview.connect(self.preview_invoice)
+        self.editor.move_requested.connect(lambda: self.run(self.commands.move_item))
         self.proof.back.connect(self.collapse)
         self.lib.list.invoices.connect(lambda paths: self.run(self.invoices, paths))
         expand = QShortcut(QKeySequence(Qt.Key.Key_Space), self.lib.list)
@@ -174,9 +179,11 @@ class Workbench(QMainWindow):
         self.materials.view.connect(self.preview)
         self.materials.action.connect(lambda *args: self.run(self.commands.attachment, *args))
         self.materials.merge.connect(lambda: self.run(self.commands.merge))
+        self.materials.require_warehouse.connect(lambda: self.editor._quick_receipt("required"))
         for control, action in (
-            (self.lib.add_batch, self.commands.new_batch), (self.editor.more, self.commands.item_menu),
-            (self.lib.options, self.commands.batch_menu), (self.lib.import_pdf, self.choose_pdf),
+            (self.lib.add_batch, self.commands.new_batch),
+            (self.editor.more, self.commands.item_menu),
+            (self.lib.options, self.commands.batch_menu),
             (self.undo_button, self.undo),
         ):
             control.clicked.connect(lambda _=False, callback=action: self.run(callback))
@@ -253,15 +260,20 @@ class Workbench(QMainWindow):
     def focus_changed(self, old: QWidget | None, new: QWidget | None) -> None:
         if (not self.busy and old and new and self.editor.isAncestorOf(old)
                 and not self.right.isAncestorOf(new) and self.isAncestorOf(new)
-                and self.editor.dirty and not self.creating):
+                and not self.creating):
             key = self.current_id
-            QTimer.singleShot(0, self, lambda: self.flush() if key == self.current_id else None)
+            if self.editor.dirty:
+                QTimer.singleShot(0, self, lambda: self.flush() if key == self.current_id else None)
+            elif self.editor.editing:
+                QTimer.singleShot(0, self, lambda: self.editor.set_editing(False) if key == self.current_id and not self.editor.dirty else None)
 
     def flush(self, *, explicit: bool = False) -> bool:
         """Do not let callbacks from an earlier editor commit into a new selection."""
         if self.busy:
             return False
         if not self.editor.dirty and not (explicit and self.creating):
+            if explicit and self.editor.editing and not self.creating:
+                self.editor.set_editing(False)
             return True
         if self.creating and not explicit:
             self.editor.invalid("请先确认保存新物品，或取消录入。")
@@ -355,7 +367,6 @@ class Workbench(QMainWindow):
         if self.scope == PENDING and not row.pending:
             self.lib.hold_batches.add(item.batch_id)
         if self.current_id == item_id and self.lib.search.text():
-            # A rename can cease to match the active query. Keep the bound item visible.
             query = self.lib.search.text().strip().casefold()
             if not any(query in (text or "").casefold() for text in (
                     item.name, item.merchant, item.order_number, item.batch.name)):
@@ -393,7 +404,9 @@ class Workbench(QMainWindow):
     def pick(self, item_id: int, kind: int) -> None:
         if item_id != self.current_id or not self.flush():
             return
-        paths, _ = QFileDialog.getOpenFileNames(self, "添加附件", "", "材料 (*.png *.jpg *.jpeg *.pdf *.bmp *.webp *.tif *.tiff *.heic *.heif)")
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "添加附件", "", "材料 (*.png *.jpg *.jpeg *.pdf *.bmp *.webp *.tif *.tiff *.heic *.heif)"
+        )
         if paths:
             self.attach(item_id, kind, [Path(p) for p in paths])
 
@@ -407,7 +420,7 @@ class Workbench(QMainWindow):
     def invoices(self, paths: list[Path]) -> None:
         if not paths or not self.flush():
             return
-        if self.scope <= 0 or not self.lib.create.isEnabled():
+        if self.scope <= 0 or not self.lib.can_create:
             target = self.commands.choose_batch("发票归档到")
             if not target:
                 return
@@ -453,7 +466,7 @@ class Workbench(QMainWindow):
         if not self.preview_sizes:
             self.preview_sizes = self.splitter.sizes()
         self.pages.setCurrentWidget(self.proof)
-        self.splitter.setSizes([140, 340, 520])
+        self.splitter.setSizes([160, 340, 520])
         self.proof.show_file(path, title)
         self.proof.heading.setToolTip(str(path))
         self.proof.area.setFocus()
@@ -482,7 +495,7 @@ class Workbench(QMainWindow):
             if self.flush():
                 self.switch(ALL)
                 self.lib.search.setFocus()
-        elif event.matches(QKeySequence.StandardKey.New) and self.lib.create.isEnabled():
+        elif event.matches(QKeySequence.StandardKey.New) and self.lib.can_create:
             self.begin()
         elif event.key() == Qt.Key.Key_F5 and self.flush():
             self.reload(self.scope, self.current_id)
@@ -501,7 +514,6 @@ class Workbench(QMainWindow):
     def manage(self, page: int) -> None:
         if not self.flush():
             return
-        # Retain the existing full pages, including backup, restore and updater.
         application = QApplication.instance()
         original = application.styleSheet()
         try:

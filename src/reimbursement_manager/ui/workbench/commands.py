@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QBuffer, QIODevice
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QInputDialog,
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QInputDialog,
     QMenu, QMessageBox, QTextBrowser, QVBoxLayout,
 )
 
@@ -16,6 +16,7 @@ from reimbursement_manager.services.desktop_integration_service import DesktopIn
 from reimbursement_manager.services.workflow_service import SubmissionNotReadyError
 from reimbursement_manager.ui.windows.main_window import NewBatchDialog
 from reimbursement_manager.ui.windows.payment_merge_dialog import PaymentMergeDialog
+from reimbursement_manager.ui.workbench.chrome import FlatComboBox
 from reimbursement_manager.ui.workbench.editor import label, money
 from reimbursement_manager.ui.workbench.library import ALL
 
@@ -95,11 +96,25 @@ class Commands:
         self.w.reload(self.w.scope, self.w.current_id)
         self.w.notice(f"{name} · {title}")
 
+    def move_item(self) -> None:
+        if not self.w.flush() or not self.w.current_id:
+            return
+        item = self.s.items.get_item(self.w.current_id)
+        if item.status != Status.COLLECTING:
+            raise ValueError("仅支持移动收集中的物品。")
+        target = self.choose_batch("移动到其他批次", item.batch_id)
+        if target and self.confirm("移动物品", f"将「{item.name}」及附件移动到「{self.w.batches[target].name}」？"):
+            self.s.items.move_item(item.id, target)
+            self.w.reload(target, item.id)
+            self.w.notice(f"已移动 · {item.name}")
+
     def item_menu(self) -> None:
         if not self.w.flush() or not self.w.current_id:
             return
         item = self.s.items.get_item(self.w.current_id)
         menu = QMenu(self.w)
+        edit_extra = menu.addAction("编辑日期、平台与备注")
+        menu.addSeparator()
         menu.addAction("导出本项")
         menu.addAction("打开归档目录")
         menu.addAction("移动到其他批次…").setEnabled(item.status == Status.COLLECTING)
@@ -113,7 +128,9 @@ class Commands:
         choice = menu.exec(more.mapToGlobal(more.rect().bottomLeft()))
         if not choice:
             return
-        if choice.text() == "导出本项":
+        if choice is edit_extra:
+            self.w.editor.open_inline_edit(expand_extra=True)
+        elif choice.text() == "导出本项":
             path = QFileDialog.getExistingDirectory(self.w, "选择导出目录")
             if path:
                 result = self.s.export.export_item(item.id, Path(path))
@@ -121,11 +138,7 @@ class Commands:
         elif choice.text() == "打开归档目录":
             self.desktop.open_folder(self.s.attachments.item_directory(item))
         elif choice.text() == "移动到其他批次…":
-            target = self.choose_batch("移动到其他批次", item.batch_id)
-            if target and self.confirm("移动物品", f"将「{item.name}」及附件移动到「{self.w.batches[target].name}」？"):
-                self.s.items.move_item(item.id, target)
-                self.w.reload(target, item.id)
-                self.w.notice(f"已移动 · {item.name}")
+            self.move_item()
         elif choice.text() == "删除物品":
             if self.confirm("删除物品", f"删除 {item.sequence_number:03d}「{item.name}」并将附件移到回收目录？"):
                 self.s.items.delete_item(item.id)
@@ -219,7 +232,8 @@ class Commands:
             layout.addWidget(label("强制导出仅含有效提交材料，并附缺项报告。", "error"))
         else:
             layout.addWidget(label("提交材料已齐备", "okay"))
-        fmt = QComboBox()
+        fmt = FlatComboBox()
+        fmt.set_colors(self.w.lib.list.renderer.colors)
         fmt.addItems(["ZIP 压缩包", "文件夹"])
         layout.addWidget(fmt)
         submit = QCheckBox("导出成功后标为已提交")

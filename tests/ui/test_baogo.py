@@ -169,8 +169,8 @@ def test_distinct_proofs_across_selection_undo_and_exports(
         item = w.rows[key].item
         folder = f"{item.sequence_number:03d}_{item.name}"
         check_thumbnails(w, key, sources, invoice=True)
-        next(b for b in w.materials.content.findChildren(QPushButton)
-             if b.text().startswith("查看合成凭证")).click()
+        next(b for b in w.materials.content.findChildren(QPushButton, "mergedBadge")
+             if "已合成" in b.text()).click()
         assert w.pool.waitForDone(5000)
         QApplication.processEvents()
         assert item.name in w.proof.heading.text() and w.proof.path.parent.name == folder
@@ -571,3 +571,36 @@ def test_packaged_reopen_preserves_chinese_path_with_spaces_and_percent(
         assert list(root.rglob("*.db")) == [settings.database_path]
     finally:
         db.dispose()
+
+
+def test_v2_browse_inline_edit_and_warehouse_rule_buttons(window: Workbench) -> None:
+    w = window
+    key = create(w, "开发板套件", "628.00")
+    assert w.current_id == key
+    assert not w.editor.editing
+    assert w.editor.summary.isVisible()
+    assert w.editor.edit_card.isHidden()
+    assert w.editor.reminder.isVisible()
+
+    w.editor.summary.click()
+    assert w.editor.editing
+    assert w.editor.edit_card.isVisible()
+    assert w.editor.save.isVisible() and w.editor.discard.isVisible()
+
+    w.editor.price.clear()
+    assert not w.flush(explicit=True)
+    assert w.editor.editing and w.editor.error.isVisible()
+    assert w.services.items.get_item(key).unit_price_cents == 62800
+
+    w.editor.price.setText("650.00")
+    w.editor.merchant.setText("天猫旗舰店")
+    assert w.flush(explicit=True)
+    assert not w.editor.editing
+    assert w.editor.summary.isVisible() and w.editor.edit_card.isHidden()
+    assert w.services.items.get_item(key).unit_price_cents == 65000
+
+    assert w.editor.reminder.isVisible()
+    w.editor.reminder_yes.click()
+    assert w.services.items.get_item(key).warehouse_receipt_choice == WarehouseReceiptChoice.REQUIRED
+    assert w.editor.reminder.isHidden()
+    assert any(r.material_type.code == "warehouse_receipt" for r in w.editor.item.requirements)

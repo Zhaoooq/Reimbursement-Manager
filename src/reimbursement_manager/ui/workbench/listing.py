@@ -1,90 +1,422 @@
+"""Stylesheet tokens, status pills, and divider-free floating-card item list delegate."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QModelIndex, QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QPainter, QPen
-from PySide6.QtWidgets import (QListWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
-                               QWidget)
+from PySide6.QtCore import QModelIndex, QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (
+    QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QFont, QFontMetrics, QPainter, QPen,
+)
+from PySide6.QtWidgets import (
+    QListWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QWidget,
+)
 
+from reimbursement_manager.domain import ReimbursementStatus
+from reimbursement_manager.domain.enums import WarehouseReceiptChoice
+from reimbursement_manager.domain.pricing import WAREHOUSE_RECEIPT_REMINDER_CENTS
 from reimbursement_manager.services.workbench_service import Row
+from reimbursement_manager.ui.workbench.chrome import Colors, NIGHT
 from reimbursement_manager.ui.workbench.editor import money
 
 STATUS = {"collecting": "收集中", "submitted": "已提交", "reimbursed": "已报销", "archived": "已归档"}
 
 
-@dataclass(frozen=True)
-class Colors:
-    ink: str = "#0f172a"
-    muted: str = "#475569"
-    rail: str = "#f1f5f9"
-    paper: str = "#ffffff"
-    soft: str = "#f8fafc"
-    line: str = "#e2e8f0"
-    selected: str = "#eef2ff"
-    accent: str = "#c2410c"
-    warm: str = "#fff2e7"
-    good: str = "#087969"
-    cool: str = "#e2f7f0"
-
-
-NIGHT = Colors("#e6edf6", "#a6b8cc", "#111b2c", "#162338", "#1a2a41",
-               "#34445d", "#253e5e", "#ffad71", "#412c26", "#62dcc9", "#153c3c")
-
-
 def style(c: Colors) -> str:
+    scroll_thumb = "rgba(148,163,184,0.34)" if not c.dark else "rgba(148,163,184,0.26)"
     return f"""
-    QWidget {{ color:{c.ink}; font-size:13px; background:transparent; }}
-    QMainWindow, QDialog, QMessageBox, QMenu, QComboBox QAbstractItemView {{ background:{c.paper}; }}
-    QMenu::item {{ padding:7px 20px; }}
-    QMenu::item:selected, QComboBox QAbstractItemView::item:selected {{ background:{c.selected}; color:{c.ink}; }}
-    QFrame#rail {{ background:{c.rail}; }}
-    QFrame#topBar {{ background:{'#edf2f7' if c != NIGHT else c.paper}; border-bottom:1px solid {c.line}; }}
-    QFrame#middle, QFrame#slot, QFrame#footer {{ background:{c.paper}; }}
-    QFrame#right, QLabel#canvas {{ background:{c.soft}; }}
-    QFrame#slot {{ border:1px solid {c.line}; border-radius:9px; }}
-    QFrame#slot[over="true"] {{ border:2px solid {c.accent}; background:{c.warm}; }}
-    QSplitter::handle {{ background:{c.line}; }}
-    QSplitter::handle:hover {{ background:{c.accent}; }}
-    QScrollArea, QListWidget {{ border:0; outline:none; }}
-    QListWidget#batches::item {{ border-radius:6px; padding:9px 6px; }}
-    QListWidget#batches::item:selected, QPushButton:checked {{ color:{c.ink}; background:{c.selected}; font-weight:600; }}
-    QLineEdit, QComboBox, QTextEdit {{ background:{c.paper}; border:1px solid {c.line};
-        border-radius:6px; padding:5px 7px; min-height:19px; selection-background-color:#2563ab; selection-color:white; }}
-    QComboBox {{ padding-right:14px; }}
-    QLineEdit:focus, QComboBox:focus, QTextEdit:focus {{ border-color:{c.good}; }}
-    QLineEdit#name {{ font-size:18px; font-weight:650; min-height:25px; }}
-    QLineEdit#search {{ background:{c.soft}; }}
-    QPushButton {{ border:1px solid {c.line}; border-radius:6px; padding:5px 9px;
-        min-height:18px; background:{c.paper}; font-weight:500; }}
-    QPushButton#nav, QPushButton#link {{ background:transparent; border:none; text-align:left; padding:3px 2px; color:{c.muted}; }}
-    QPushButton#nav {{ padding:8px; color:{c.ink}; }}
-    QPushButton#nav:checked {{ background:{c.selected}; color:{c.ink}; font-weight:650; }}
-    QPushButton:hover, QPushButton#nav:hover, QPushButton#link:hover, QListWidget#batches::item:hover {{ background:{c.selected}; }}
-    QPushButton#primary {{ background:#de530f; color:#fff; font-weight:600; border:1px solid #de530f; }}
-    QPushButton#primary:hover {{ background:#bf4008; }}
-    QPushButton#navy {{ background:#173456; border-color:#26486b; color:white; font-weight:600; }}
-    QPushButton#navy:hover {{ background:#255580; }}
-    QPushButton#fileMenu {{ background:transparent; color:{c.muted}; border:1px solid transparent;
-        font-size:14px; font-weight:650; padding:1px 4px; }}
-    QPushButton#fileMenu::menu-indicator {{ image:none; width:0; }}
-    QPushButton#fileMenu:hover, QPushButton#fileMenu:pressed {{ background:{c.selected}; }}
-    QPushButton:disabled {{ color:{c.muted}; background:{c.soft}; border-color:{c.line}; }}
-    QPushButton:focus, QPushButton#fileMenu:focus, QPushButton#tile:focus {{ border-color:{c.good}; }}
-    QLabel#muted, QPushButton#link {{ color:{c.muted}; font-size:12px; }}
-    QLabel#brand {{ font-size:22px; font-weight:700; }}
-    QLabel#title {{ font-size:19px; font-weight:700; }}
-    QLabel#total {{ font-size:17px; font-weight:650; }}
-    QLabel#section {{ font-size:14px; font-weight:650; }}
-    QLabel#okay {{ color:{c.good}; font-weight:600; }}
-    QLabel#error {{ color:{c.accent}; }}
-    QLabel#hint {{ background:{c.cool}; color:{c.good}; border-radius:6px; padding:6px; }}
-    QPushButton#tile {{ background:{c.soft}; color:{c.muted}; border:1px dashed {c.line};
-        min-height:84px; max-height:84px; padding:0; }}
-    QScrollBar:vertical {{ background:transparent; width:7px; }}
-    QScrollBar::handle:vertical {{ background:{c.line}; min-height:28px; border-radius:3px; }}
-    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
+    QWidget {{
+        color:{c.ink};
+        font-family:"Microsoft YaHei UI","Segoe UI",sans-serif;
+        font-size:13px;
+        background:transparent;
+    }}
+    QMainWindow, QDialog, QMessageBox {{ background:{c.paper}; }}
+    QMenu, QComboBox QAbstractItemView {{
+        background:{c.card};
+        border:1px solid {c.line_strong};
+        border-radius:8px;
+        padding:4px;
+        outline:none;
+    }}
+    QMenu::item, QComboBox QAbstractItemView::item {{
+        padding:6px 14px;
+        border-radius:5px;
+        color:{c.ink};
+    }}
+    QMenu::item:selected, QComboBox QAbstractItemView::item:selected {{
+        background:{c.selected};
+        color:{c.ink};
+    }}
+    QMenu::separator {{
+        height:1px;
+        background:{c.line};
+        margin:4px 8px;
+    }}
+    QFrame#topBar {{
+        background:{c.titlebar};
+        border-bottom:1px solid {c.line};
+    }}
+    QFrame#rail {{
+        background:{c.rail};
+        border-right:1px solid {c.line};
+    }}
+    QFrame#railSep {{
+        background:{c.line};
+        max-height:1px;
+        min-height:1px;
+    }}
+    QFrame#middle {{
+        background:{c.paper};
+        border-right:1px solid {c.line};
+    }}
+    QFrame#listHeader {{
+        background:{c.paper};
+        border-bottom:1px solid {c.line};
+    }}
+    QFrame#right {{
+        background:{c.soft};
+    }}
+    QFrame#voucherTray {{
+        background:{c.thumb_bg};
+        border:1px solid {c.line};
+        border-radius:10px;
+    }}
+    QFrame#editCard {{
+        background:{c.card};
+        border:1px solid {c.line};
+        border-radius:10px;
+    }}
+    QFrame#ruleBanner {{
+        background:{c.amber_soft};
+        border:1px solid {c.amber_border};
+        border-radius:8px;
+    }}
+    QLabel#canvas {{
+        background:transparent;
+    }}
+    QSplitter::handle {{
+        background:transparent;
+    }}
+    QSplitter::handle:hover {{
+        background:{c.orange};
+    }}
+    QScrollArea, QListWidget {{
+        border:0;
+        outline:none;
+        background:transparent;
+    }}
+    QListWidget#itemsList {{
+        background:{c.paper};
+    }}
+    QLineEdit, QTextEdit {{
+        background:{c.card};
+        border:1px solid {c.line};
+        border-radius:7px;
+        padding:5px 9px;
+        min-height:19px;
+        color:{c.ink};
+        selection-background-color:{c.orange};
+        selection-color:#ffffff;
+    }}
+    QLineEdit:hover, QTextEdit:hover {{
+        border-color:{c.line_strong};
+    }}
+    QLineEdit:focus, QTextEdit:focus {{
+        border-color:{c.orange};
+    }}
+    QLineEdit#search {{
+        background:{c.card};
+        border:1px solid {c.line};
+        border-radius:8px;
+        padding:3px 8px;
+        font-size:12px;
+        min-height:20px;
+    }}
+    QLineEdit#search:focus {{
+        border-color:{c.orange};
+    }}
+    QLineEdit#inspTitle {{
+        background:transparent;
+        border:1px solid transparent;
+        border-radius:6px;
+        padding:2px 5px;
+        font-size:16px;
+        font-weight:700;
+        min-height:24px;
+        color:{c.ink};
+    }}
+    QLineEdit#inspTitle:hover {{
+        background:{c.card};
+        border-color:{c.line};
+    }}
+    QLineEdit#inspTitle:focus {{
+        background:{c.card};
+        border-color:{c.orange};
+    }}
+    QPushButton {{
+        border:1px solid {c.line};
+        border-radius:7px;
+        padding:5px 11px;
+        min-height:18px;
+        background:{c.card};
+        color:{c.ink};
+        font-size:12px;
+        font-weight:600;
+    }}
+    QPushButton:hover {{
+        background:{c.soft};
+        border-color:{c.line_strong};
+    }}
+    QPushButton:disabled {{
+        color:{c.subtle};
+        background:{c.soft};
+        border-color:{c.line};
+    }}
+    QPushButton#ghostBtn {{
+        background:{c.card};
+        border:1px solid {c.line};
+        border-radius:7px;
+        color:{c.muted};
+        padding:0 10px;
+        min-height:28px;
+        max-height:30px;
+        font-size:12px;
+        font-weight:600;
+    }}
+    QPushButton#ghostBtn:hover {{
+        background:{c.soft};
+        color:{c.ink};
+        border-color:{c.line_strong};
+    }}
+    QPushButton#primary {{
+        background:{c.orange};
+        border:1px solid {c.orange};
+        border-radius:7px;
+        color:#ffffff;
+        padding:0 13px;
+        min-height:28px;
+        max-height:30px;
+        font-size:12px;
+        font-weight:600;
+    }}
+    QPushButton#tile, QPushButton#emptyTile {{
+        background:transparent;
+        border:none;
+        padding:0;
+        min-height:0;
+        max-height:1000px;
+    }}
+    QPushButton#primary:hover {{
+        background:{c.orange_hover};
+        border-color:{c.orange_hover};
+    }}
+    QPushButton#primary:disabled {{
+        background:{c.line_strong};
+        border-color:{c.line_strong};
+        color:{c.paper};
+    }}
+    QPushButton#iconBtn {{
+        background:transparent;
+        border:none;
+        border-radius:6px;
+        padding:0;
+        min-height:0;
+        color:{c.muted};
+    }}
+    QPushButton#iconBtn:hover {{
+        background:{c.hover};
+        color:{c.ink};
+    }}
+    QPushButton#railPlus {{
+        background:transparent;
+        border:none;
+        border-radius:5px;
+        padding:0;
+        min-height:0;
+        font-size:15px;
+        font-weight:600;
+        color:{c.subtle};
+    }}
+    QPushButton#railPlus:hover {{
+        background:{c.card};
+        color:{c.orange};
+    }}
+    QPushButton#link {{
+        background:transparent;
+        border:none;
+        border-radius:5px;
+        padding:2px 6px;
+        min-height:0;
+        color:{c.subtle};
+        font-size:11px;
+        font-weight:600;
+    }}
+    QPushButton#link:hover {{
+        background:{c.hover};
+        color:{c.ink};
+    }}
+    QPushButton#summaryBtn {{
+        background:transparent;
+        border:1px solid transparent;
+        border-radius:6px;
+        padding:3px 5px;
+        min-height:0;
+        text-align:left;
+        font-weight:400;
+    }}
+    QPushButton#summaryBtn:hover {{
+        background:{c.card};
+        border-color:{c.line};
+    }}
+    QPushButton#ruleBtn {{
+        background:{c.card};
+        border:1px solid {c.amber_border};
+        border-radius:6px;
+        color:{c.ink};
+        padding:0 10px;
+        min-height:24px;
+        max-height:24px;
+        font-size:11px;
+        font-weight:600;
+    }}
+    QPushButton#ruleBtn:hover {{
+        background:{c.soft};
+        border-color:{c.amber_ink};
+    }}
+    QPushButton#statusPill {{
+        border-radius:11px;
+        padding:0 9px;
+        min-height:22px;
+        max-height:22px;
+        font-size:11px;
+        font-weight:600;
+    }}
+    QPushButton#statusPill[status="collecting"] {{
+        background:{c.warm};
+        color:{c.accent};
+        border:1px solid {c.orange_pill_border};
+    }}
+    QPushButton#statusPill[status="submitted"] {{
+        background:{c.navy_soft};
+        color:{c.navy};
+        border:1px solid {c.line};
+    }}
+    QPushButton#statusPill[status="reimbursed"] {{
+        background:{c.cool};
+        color:{c.good_ink};
+        border:1px solid {c.good_border};
+    }}
+    QPushButton#statusPill[status="archived"] {{
+        background:{c.rail};
+        color:{c.muted};
+        border:1px solid {c.line};
+    }}
+    QPushButton#mergedBadge {{
+        background:{c.cool};
+        color:{c.good_ink};
+        border:1px solid transparent;
+        border-radius:9px;
+        padding:0 8px;
+        min-height:19px;
+        max-height:19px;
+        font-size:11px;
+        font-weight:600;
+    }}
+    QPushButton#mergedBadge:hover {{
+        border-color:{c.good};
+    }}
+    QPushButton#groupTab {{
+        background:{c.card};
+        color:{c.muted};
+        border:1px solid {c.line};
+        border-radius:11px;
+        padding:0 9px;
+        min-height:22px;
+        max-height:22px;
+        font-size:11px;
+        font-weight:600;
+    }}
+    QPushButton#groupTab:hover {{
+        border-color:{c.line_strong};
+        color:{c.ink};
+    }}
+    QPushButton#groupTab[active="true"] {{
+        background:{c.ink};
+        color:{c.paper};
+        border-color:{c.ink};
+    }}
+    QLabel#brand {{
+        font-size:14px;
+        font-weight:700;
+        color:{c.ink};
+    }}
+    QLabel#railHead {{
+        font-size:11px;
+        font-weight:600;
+        color:{c.subtle};
+    }}
+    QLabel#title {{
+        font-size:17px;
+        font-weight:700;
+        color:{c.ink};
+    }}
+    QLabel#total {{
+        font-size:14px;
+        font-weight:700;
+        color:{c.ink};
+    }}
+    QLabel#section {{
+        font-size:12px;
+        font-weight:700;
+        color:{c.ink};
+    }}
+    QLabel#fieldLabel {{
+        font-size:11px;
+        font-weight:600;
+        color:{c.subtle};
+    }}
+    QLabel#ruleText {{
+        font-size:12px;
+        font-weight:600;
+        color:{c.amber_ink};
+    }}
+    QLabel#muted {{
+        color:{c.muted};
+        font-size:12px;
+    }}
+    QLabel#okay {{
+        color:{c.good_ink};
+        font-size:12px;
+        font-weight:600;
+    }}
+    QLabel#error {{
+        color:{c.accent};
+        font-size:12px;
+        font-weight:600;
+    }}
+    QLabel#hint {{
+        background:{c.cool};
+        color:{c.good_ink};
+        border:1px solid {c.good_border};
+        border-radius:8px;
+        padding:6px 10px;
+        font-size:12px;
+    }}
+    QScrollBar:vertical {{
+        background:transparent;
+        width:6px;
+        margin:2px 1px;
+    }}
+    QScrollBar::handle:vertical {{
+        background:{scroll_thumb};
+        min-height:28px;
+        border-radius:3px;
+    }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+        height:0;
+        background:transparent;
+    }}
     """
 
 
@@ -98,6 +430,42 @@ def material_tag(row: Row, *, compact: bool) -> str:
     return "缺" + "、".join(names[:limit]) + extra
 
 
+def warehouse_pending(row: Row) -> bool:
+    item = row.item
+    if (
+        item.status != ReimbursementStatus.COLLECTING
+        or item.unit_price_cents is None
+        or item.unit_price_cents <= WAREHOUSE_RECEIPT_REMINDER_CENTS
+        or item.warehouse_receipt_choice != WarehouseReceiptChoice.FOLLOW_TEMPLATE
+    ):
+        return False
+    has_required_wh = any(
+        req.material_type.code == "warehouse_receipt" and req.required
+        for req in item.requirements
+    )
+    return not has_required_wh
+
+
+def _row_pills(row: Row) -> list[tuple[str, bool]]:
+    """Return [(text, is_amber), ...] for exception pills only; empty when ready."""
+    pills: list[tuple[str, bool]] = []
+    short = {"实物照片": "实物照", "支付截图": "支付图", "订单截图": "订单图"}
+    if row.missing:
+        names = [short.get(n, n) for n in row.missing]
+        if len(names) == 1:
+            pills.append((f"缺{names[0]}", False))
+        elif len(names) == 2 and not warehouse_pending(row):
+            pills.append((f"缺{names[0]}", False))
+            pills.append((f"缺{names[1]}", False))
+        else:
+            pills.append((f"缺{names[0]} +{len(names) - 1}", False))
+    elif row.final_missing:
+        pills.append(("待拼图", False))
+    if warehouse_pending(row) and len(pills) < 2:
+        pills.append(("入库待定", True))
+    return pills
+
+
 class RowPainter(QStyledItemDelegate):
     def __init__(self, owner: QWidget) -> None:
         super().__init__(owner)
@@ -105,8 +473,43 @@ class RowPainter(QStyledItemDelegate):
         self.rows: dict[int, Row] = {}
         self.cross_batch: dict[int, str] = {}
 
+    def _layout_two_lines(self, row: Row, width: int, font: QFont) -> bool:
+        pills = _row_pills(row)
+        has_qty = row.item.quantity != 1
+        has_batch = row.item.batch_id in self.cross_batch
+        if not pills and not has_qty and not has_batch:
+            return False
+        # Measure whether title + extras comfortably fit on one line without truncating title.
+        amount = money(row.item.total_amount_cents)
+        af = QFont(font)
+        af.setPixelSize(13)
+        af.setWeight(QFont.Weight.DemiBold)
+        amount_w = max(72, QFontMetrics(af).horizontalAdvance(amount) + 12)
+        avail = width - 20 - 16 - 18 - 12 - amount_w - 16
+        tf = QFont(font)
+        tf.setPixelSize(14)
+        tf.setWeight(QFont.Weight.DemiBold)
+        title_w = QFontMetrics(tf).horizontalAdvance(row.item.name)
+
+        extras_w = 0
+        pf = QFont(font)
+        pf.setPixelSize(11)
+        pf.setWeight(QFont.Weight.DemiBold)
+        pfm = QFontMetrics(pf)
+        if has_qty:
+            extras_w += pfm.horizontalAdvance(f"×{row.item.quantity}") + 8
+        for text, _ in pills:
+            extras_w += pfm.horizontalAdvance(text) + 20
+        if has_batch:
+            extras_w += min(96, pfm.horizontalAdvance(self.cross_batch[row.item.batch_id]) + 10)
+        return (title_w + extras_w + 8) > avail
+
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
-        return QSize(80, 47)
+        row = self.rows.get(index.data(Qt.ItemDataRole.UserRole))
+        view_w = option.widget.viewport().width() if option.widget else 420
+        if row and self._layout_two_lines(row, view_w, option.font):
+            return QSize(80, 68)
+        return QSize(80, 52)
 
     def paint(self, p: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         row = self.rows.get(index.data(Qt.ItemDataRole.UserRole))
@@ -117,65 +520,123 @@ class RowPainter(QStyledItemDelegate):
         r = option.rect
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+
         p.save()
         p.setClipRect(r)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(r, QColor(c.selected if selected else c.soft if hover else c.paper))
+
+        # Card surface (no horizontal divider lines!)
+        card = QRectF(r).adjusted(10.0, 2.0, -10.0, -2.0)
         if selected:
-            p.fillRect(r.left(), r.top() + 4, 3, r.height() - 8, QColor(c.ink))
-        p.fillRect(r.left() + 12, r.bottom(), r.width() - 24, 1, QColor(c.line))
-
-        def draw(text: str, x: int, width: int, color: str, size: int = 13,
-                 bold: bool = False, right: bool = False) -> None:
-            font = p.font()
-            font.setPixelSize(size)
-            font.setBold(bold)
-            p.setFont(font)
-            p.setPen(QColor(color))
-            p.drawText(QRect(x, r.top(), max(0, width), r.height()),
-                       Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignRight if right
-                                                        else Qt.AlignmentFlag.AlignLeft),
-                       p.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, max(0, width)))
-
-        compact = r.width() < 450
-        amount = money(item.total_amount_cents)
-        amount_width = min(max(len(amount) * 8 + 5, 68), max(75, r.width() // 3))
-        right = r.right() - 10 - amount_width
-        draw(amount, right, amount_width, c.ink, 12 if compact else 13, True, True)
-        number = f"{item.sequence_number:03d}"
-        left = r.left() + 12
-        nw = len(number) * 8 + 7
-        draw(number, left, nw, c.muted, 12)
-        left += nw
-        tag = material_tag(row, compact=r.width() < 540)
-        if tag:
-            font = p.font()
-            font.setPixelSize(11)
-            p.setFont(font)
-            width = min(88 if compact else 157, p.fontMetrics().horizontalAdvance(tag) + 15)
-            right -= width + 6
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(c.warm))
-            p.drawRoundedRect(QRect(right, r.center().y() - 11, width, 23), 5, 5)
-            draw(tag, right + 7, width - 12, c.accent, 11)
+            p.setBrush(QColor(c.selected))
+            p.drawRoundedRect(card, 9.0, 9.0)
+            bar = QRectF(card.left() + 4.0, card.top() + 11.0, 3.0, max(12.0, card.height() - 22.0))
+            p.setBrush(QColor(c.row_bar))
+            p.drawRoundedRect(bar, 1.5, 1.5)
+        elif hover:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(c.row_hover))
+            p.drawRoundedRect(card, 9.0, 9.0)
+
+        pills = _row_pills(row)
+        is_ready = not row.missing and not row.final_missing and not warehouse_pending(row)
+
+        # Left 18x18 status circle icon
+        cx = card.left() + 16.0 + 9.0
+        cy = card.center().y()
+        if is_ready:
+            p.setBrush(QColor(c.cool))
+            p.setPen(QPen(QColor(c.good), 1.4))
+            p.drawEllipse(QPointF(cx, cy), 7.5, 7.5)
+            p.setPen(QPen(QColor(c.good), 1.8, Qt.PenStyle.SolidLine,
+                          Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.drawLine(QPointF(cx - 3.1, cy + 0.2), QPointF(cx - 0.9, cy + 2.3))
+            p.drawLine(QPointF(cx - 0.9, cy + 2.3), QPointF(cx + 3.3, cy - 2.1))
         else:
-            right -= 22
-            y = r.center().y()
-            p.setPen(QPen(QColor(c.good), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawLine(right, y, right + 4, y + 4)
-            p.drawLine(right + 4, y + 4, right + 11, y - 4)
-            if item.status.value != "collecting":
-                right -= 42
-                draw(STATUS[item.status], right, 38, c.muted, 11)
-        qw = max(31, 16 + len(str(item.quantity)) * 8) if item.quantity != 1 else 0
-        right -= qw + 5
-        draw(f"×{item.quantity}", right, qw, c.muted, 12)
-        batch = self.cross_batch.get(item.batch_id)
-        if batch:
-            bw = max(28, min(108, (right - left) // 3))
-            draw(batch, right - bw, bw - 3, c.muted, 11)
-            right -= bw
-        draw(item.name, left, right - left - 4, c.ink, 13, selected)
+            pen = QPen(QColor(c.orange), 1.8)
+            pen.setDashPattern([3.0, 2.2])
+            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(pen)
+            p.drawEllipse(QPointF(cx, cy), 6.8, 6.8)
+
+        # Right-aligned tabular amount
+        amount = money(item.total_amount_cents)
+        af = QFont(p.font())
+        af.setPixelSize(13)
+        af.setWeight(QFont.Weight.DemiBold)
+        p.setFont(af)
+        afm = QFontMetrics(af)
+        amount_w = max(68, afm.horizontalAdvance(amount) + 6)
+        amount_x = int(card.right() - 14.0 - amount_w)
+        p.setPen(QColor(c.ink if selected else c.muted))
+        p.drawText(QRect(amount_x, int(card.top()), amount_w, int(card.height())),
+                   Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, amount)
+
+        content_left = int(card.left() + 16.0 + 18.0 + 12.0)
+        content_right = amount_x - 10
+        avail_w = max(20, content_right - content_left)
+
+        two_lines = self._layout_two_lines(row, r.width(), p.font())
+
+        # Title
+        tf = QFont(p.font())
+        tf.setPixelSize(14)
+        tf.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Medium)
+        p.setFont(tf)
+        tfm = QFontMetrics(tf)
+        p.setPen(QColor(c.ink))
+
+        pf = QFont(p.font())
+        pf.setPixelSize(11)
+        pf.setWeight(QFont.Weight.DemiBold)
+        pfm = QFontMetrics(pf)
+
+        if two_lines:
+            line1_rect = QRect(content_left, int(card.top() + 9), avail_w, 22)
+            p.drawText(line1_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       tfm.elidedText(item.name, Qt.TextElideMode.ElideRight, avail_w))
+            ex = content_left
+            ey = int(card.top() + 36)
+            eh = 19
+        else:
+            title_elided = tfm.elidedText(item.name, Qt.TextElideMode.ElideRight, avail_w)
+            title_w = tfm.horizontalAdvance(title_elided)
+            line_rect = QRect(content_left, int(card.top()), avail_w, int(card.height()))
+            p.drawText(line_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title_elided)
+            ex = content_left + title_w + 8
+            eh = 19
+            ey = int(card.center().y() - eh / 2.0)
+
+        # Draw optional qty, exception pills, and cross-batch tag
+        p.setFont(pf)
+        if item.quantity != 1 and ex < content_right - 16:
+            qty_text = f"×{item.quantity}"
+            qw = pfm.horizontalAdvance(qty_text)
+            p.setPen(QColor(c.subtle))
+            p.drawText(QRect(ex, ey, qw + 2, eh), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, qty_text)
+            ex += qw + 8
+
+        for pill_text, is_amber in pills:
+            pw = pfm.horizontalAdvance(pill_text) + 14
+            if ex + pw > content_right:
+                break
+            pill_rect = QRectF(ex, ey, pw, eh)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(c.amber_soft if is_amber else c.warm))
+            p.drawRoundedRect(pill_rect, eh / 2.0, eh / 2.0)
+            p.setPen(QColor(c.amber_ink if is_amber else c.accent))
+            p.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, pill_text)
+            ex += int(pw) + 6
+
+        batch_name = self.cross_batch.get(item.batch_id)
+        if batch_name and ex < content_right - 24:
+            bw = max(24, content_right - ex)
+            p.setPen(QColor(c.subtle))
+            p.drawText(QRect(ex, ey, bw, eh), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       pfm.elidedText(batch_name, Qt.TextElideMode.ElideRight, bw))
+
         p.restore()
 
 
@@ -184,12 +645,19 @@ class ItemList(QListWidget):
 
     def __init__(self) -> None:
         super().__init__()
+        self.setObjectName("itemsList")
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
-        self.setUniformItemSizes(True)
+        self.setUniformItemSizes(False)
+        self.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setViewportMargins(0, 6, 0, 14)
         self.renderer = RowPainter(self)
         self.setItemDelegate(self.renderer)
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        self.scheduleDelayedItemsLayout()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         urls = event.mimeData().urls()

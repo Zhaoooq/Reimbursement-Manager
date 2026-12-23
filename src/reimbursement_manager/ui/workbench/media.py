@@ -4,12 +4,14 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, Signal, Slot
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
+
+from reimbursement_manager.ui.workbench.chrome import Colors, mini_placeholder_pixmap
 
 logger = logging.getLogger(__name__)
 
@@ -60,15 +62,26 @@ class DecodeTask(QRunnable):
 class Canvas(QLabel):
     rendered = Signal(int)
 
-    def __init__(self, pool: QThreadPool, thumb: bool = False) -> None:
+    def __init__(
+        self,
+        pool: QThreadPool,
+        thumb: bool = False,
+        *,
+        placeholder_code: str = "",
+        colors: Colors | None = None,
+        thumb_height: int = 62,
+    ) -> None:
         super().__init__()
         self.pool = pool
         self.token = 0
         self.thumb = thumb
+        self._placeholder_code = placeholder_code
+        self._colors = colors or Colors()
+        self._thumb_height = thumb_height
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setObjectName("canvas")
         if thumb:
-            self.setFixedHeight(84)
+            self.setFixedHeight(thumb_height)
             self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
@@ -84,13 +97,21 @@ class Canvas(QLabel):
         if token != self.token:
             return
         if image.isNull():
-            self.setText("无法预览")
-            self.adjustSize()
+            if self.thumb and self._placeholder_code:
+                self.setPixmap(mini_placeholder_pixmap(self._placeholder_code, self._colors))
+            else:
+                self.setText("无法预览")
+                self.adjustSize()
         else:
             pixmap = QPixmap.fromImage(image)
             if self.thumb:
-                pixmap = pixmap.scaled(130, 80, Qt.AspectRatioMode.KeepAspectRatio,
-                                       Qt.TransformationMode.SmoothTransformation)
+                max_w = max(84, self.width() if self.width() > 40 else 116)
+                pixmap = pixmap.scaled(
+                    max_w,
+                    self._thumb_height,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
             self.setPixmap(pixmap)
             if not self.thumb:
                 self.resize(pixmap.size())
@@ -113,8 +134,11 @@ class ProofView(QWidget):
         self.page = 0
         self.zoom = 1.0
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
         layout.addWidget(self.heading)
         bar = QHBoxLayout()
+        bar.setSpacing(6)
         layout.addLayout(bar)
         self.previous = QPushButton("上一页")
         self.next = QPushButton("下一页")
@@ -126,9 +150,10 @@ class ProofView(QWidget):
         bar.addStretch()
         for text, action in (("－", lambda: self.scale(0.8)), ("＋", lambda: self.scale(1.25)),
                              ("打开原件", self.open_file.emit), ("收起 Esc", self.back.emit)):
-            button = QPushButton(text)
-            button.clicked.connect(lambda _=False, action=action: action())
-            bar.addWidget(button)
+            btn = QPushButton(text)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, cb=action: cb())
+            bar.addWidget(btn)
         self.area = QScrollArea()
         self.area.setWidget(self.canvas)
         self.area.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
