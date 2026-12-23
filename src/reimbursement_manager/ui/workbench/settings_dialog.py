@@ -1050,7 +1050,7 @@ class SettingsDialog(QDialog):
         services: WorkbenchService,
         *,
         dark: bool = False,
-        initial_section: int | str = SECTION_TEMPLATES,
+        initial_section: int | str = SECTION_SETTINGS,
         on_theme_changed: Callable[[bool], None] | None = None,
         on_templates_changed: Callable[[], None] | None = None,
         update_context: UpdateContext | None = None,

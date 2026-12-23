@@ -20,9 +20,7 @@ from reimbursement_manager.ui.workbench.chrome import (
 )
 from reimbursement_manager.ui.workbench.editor import button, label, money
 from reimbursement_manager.ui.workbench.listing import STATUS, ItemList, warehouse_pending
-from reimbursement_manager.ui.workbench.settings_dialog import (
-    SECTION_OVERVIEW, SECTION_SETTINGS, SECTION_TEMPLATES,
-)
+from reimbursement_manager.ui.workbench.settings_dialog import SECTION_SETTINGS
 
 ALL = -1
 PENDING = 0
@@ -144,7 +142,7 @@ class Library(QObject):
 
         self.theme = IconButton("切换深色外观", "切换深色")
         self.settings_btn = IconButton("设置与模板", "设置与模板")
-        self.settings_btn.clicked.connect(self._open_settings_menu)
+        self.settings_btn.clicked.connect(lambda: self.admin.emit(SECTION_SETTINGS))
         bar_layout.addWidget(self.theme)
         bar_layout.addWidget(self.settings_btn)
 
@@ -282,21 +280,6 @@ class Library(QObject):
         self.list.renderer.colors = colors
         self.batches.viewport().update()
         self.list.viewport().update()
-
-    def _open_settings_menu(self) -> None:
-        menu = QMenu(self.settings_btn)
-        menu.setObjectName("workbenchMenu")
-        templates = menu.addAction("材料模板")
-        settings = menu.addAction("设置与备份")
-        menu.addSeparator()
-        overview = menu.addAction("数据概览")
-        chosen = menu.exec(self.settings_btn.mapToGlobal(self.settings_btn.rect().bottomLeft()))
-        if chosen is templates:
-            self.admin.emit(SECTION_TEMPLATES)
-        elif chosen is settings:
-            self.admin.emit(SECTION_SETTINGS)
-        elif chosen is overview:
-            self.admin.emit(SECTION_OVERVIEW)
 
     def _open_add_menu(self) -> None:
         menu = QMenu(self.add_button)

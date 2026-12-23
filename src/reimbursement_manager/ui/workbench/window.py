@@ -24,7 +24,7 @@ from reimbursement_manager.ui.workbench.listing import Colors, NIGHT, STATUS, st
 from reimbursement_manager.ui.workbench.materials import Materials
 from reimbursement_manager.ui.workbench.media import ProofView
 from reimbursement_manager.ui.workbench.settings_dialog import (
-    SECTION_TEMPLATES, SettingsDialog,
+    SECTION_SETTINGS, SettingsDialog,
 )
 
 logger = logging.getLogger(__name__)
@@ -549,7 +549,7 @@ class Workbench(QMainWindow):
             self.materials.show()
             self.materials.bind(item, row)
 
-    def create_settings_dialog(self, page: int | str = SECTION_TEMPLATES) -> SettingsDialog:
+    def create_settings_dialog(self, page: int | str = SECTION_SETTINGS) -> SettingsDialog:
         """Create a themed v3 Settings & Management modal bound to this workbench."""
         return SettingsDialog(
             self.services,
@@ -562,7 +562,7 @@ class Workbench(QMainWindow):
             parent=self,
         )
 
-    def manage(self, page: int | str = SECTION_TEMPLATES) -> None:
+    def manage(self, page: int | str = SECTION_SETTINGS) -> None:
         if not self.flush():
             return
         dialog = self.create_settings_dialog(page)

@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QGroupBox,
     QLabel,
+    QMenu,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -331,6 +332,68 @@ def test_settings_dialog_shows_update_row_when_update_context_provided(
         dialog.deleteLater()
 
 
+def test_settings_gear_button_opens_v3_dialog_directly_without_menu(
+    workbench: Workbench, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = QApplication.instance()
+    btn = workbench.lib.settings_btn
+    assert btn.menu() is None
+    assert not hasattr(workbench.lib, "_open_settings_menu")
+    assert btn.toolTip() == "设置与模板"
+    assert btn.accessibleName() == "设置与模板"
+
+    def fail_if_menu_opens(*_args, **_kwargs):
+        raise AssertionError("Gear button must open SettingsDialog directly without QMenu")
+
+    monkeypatch.setattr(QMenu, "exec", fail_if_menu_opens)
+
+    observed: dict[str, object] = {}
+
+    def inspect_and_switch_sections() -> None:
+        assert QApplication.activePopupWidget() is None
+        modal = QApplication.activeModalWidget()
+        assert isinstance(modal, SettingsDialog)
+        observed["title"] = modal.windowTitle()
+        observed["initial_section"] = modal.current_section
+
+        visited: list[str] = []
+        for expected_key, expected_label in (
+            (SECTION_TEMPLATES, "材料模板"),
+            (SECTION_SETTINGS, "设置与备份"),
+            (SECTION_OVERVIEW, "数据概览"),
+        ):
+            nav_btn = modal.nav_buttons[expected_key]
+            assert nav_btn.text() == expected_label
+            nav_btn.click()
+            app.processEvents()
+            assert modal.current_section == expected_key
+            visited.append(modal.current_section)
+        observed["visited"] = visited
+        modal.accept()
+
+    QTimer.singleShot(40, inspect_and_switch_sections)
+    QTest.mouseClick(btn, Qt.MouseButton.LeftButton)
+
+    assert observed["title"] == "豹销 BaoGo · 设置与管理"
+    assert observed["initial_section"] == SECTION_SETTINGS
+    assert observed["visited"] == [SECTION_TEMPLATES, SECTION_SETTINGS, SECTION_OVERVIEW]
+
+    # Explicit section jumps remain supported for programmatic callers
+    explicit_sections: list[str] = []
+
+    def capture_explicit() -> None:
+        modal = QApplication.activeModalWidget()
+        assert isinstance(modal, SettingsDialog)
+        explicit_sections.append(modal.current_section)
+        modal.accept()
+
+    QTimer.singleShot(40, capture_explicit)
+    workbench.manage(SECTION_TEMPLATES)
+    QTimer.singleShot(40, capture_explicit)
+    workbench.manage(SECTION_OVERVIEW)
+    assert explicit_sections == [SECTION_TEMPLATES, SECTION_OVERVIEW]
+
+
 def test_workbench_manage_entry_empty_templates_and_restore_validation(
     workbench: Workbench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -342,8 +405,6 @@ def test_workbench_manage_entry_empty_templates_and_restore_validation(
         if isinstance(modal, SettingsDialog):
             seen_sections.append(modal.current_section)
             modal.accept()
-
-    from PySide6.QtCore import QTimer
 
     QTimer.singleShot(40, close_modal)
     workbench.lib.admin.emit(SECTION_SETTINGS)
