@@ -11,15 +11,11 @@ from reimbursement_manager.config import AppPaths, AppSettings, is_packaged_runt
 from reimbursement_manager.database import DatabaseManager, upgrade_database
 from reimbursement_manager.database.seed import initialize_default_material_types
 from reimbursement_manager.services import (
-    DashboardService,
-    PendingMaterialsService,
-    RestoreService,
     LegacyDatabaseMigrationResult,
     LegacyDatabaseMigrationService,
     TemplateService,
     UpdateService,
 )
-from reimbursement_manager.services.backup_service import BackupService
 from reimbursement_manager.ui.icons import icon_directory
 from reimbursement_manager.ui.single_instance import (
     InstanceStartupError,
@@ -28,7 +24,6 @@ from reimbursement_manager.ui.single_instance import (
     single_instance,
 )
 from reimbursement_manager.ui.ui_trace import install_trace
-from reimbursement_manager.ui.windows import MainWindow
 from reimbursement_manager.ui.workbench.window import Workbench
 from reimbursement_manager.services.workbench_service import WorkbenchService
 from reimbursement_manager.ui.theme import _install_chinese_translations
@@ -172,20 +167,12 @@ def _run_window(
         # The update that just restarted us left its download and staging copy.
         updater.cleanup_update_workspace(update_context.updates_directory)
 
-    def management() -> MainWindow:
-        return MainWindow(
-            DashboardService(database, services.collection, services.submission),
-            services.batches, services.items, services.collection, services.templates,
-            services.attachments, services.merge, services.submission,
-            export_service=services.export,
-            pending_materials_service=PendingMaterialsService(
-                services.items, services.collection, services.submission),
-            backup_service=BackupService(database, settings),
-            restore_service=RestoreService(database, settings),
-            workflow_service=services.workflow, update_context=update_context,
-        )
-
-    window = Workbench(services, settings.paths.config_dir, management)
+    window = Workbench(
+        services,
+        settings.paths.config_dir,
+        update_context=update_context,
+        trial=trial,
+    )
     if trial:
         window.setWindowTitle("豹销 BaoGo   ·   独立试用版")
     try:
