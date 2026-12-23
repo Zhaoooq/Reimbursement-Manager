@@ -58,10 +58,16 @@ def style(c: Colors) -> str:
         margin:5px 8px;
     }}
     QFrame#topBar {{
-        background:{c.titlebar};
+        background:{c.paper};
         border-bottom:1px solid {c.line};
     }}
-    QFrame#rail {{
+    QFrame#windowTools {{
+        background:{c.soft};
+    }}
+    QFrame#captionDivider {{
+        background:{c.line_strong};
+    }}
+    QFrame#rail, QFrame#brandPanel {{
         background:{c.rail};
         border-right:1px solid {c.line};
     }}
@@ -130,7 +136,7 @@ def style(c: Colors) -> str:
         border-color:{c.orange};
     }}
     QLineEdit#search {{
-        background:{c.card};
+        background:{c.soft};
         border:1px solid {c.line};
         border-radius:8px;
         padding:3px 8px;
@@ -231,6 +237,9 @@ def style(c: Colors) -> str:
     QPushButton#iconBtn:hover {{
         background:{c.hover};
         color:{c.ink};
+    }}
+    QFrame#topBar QPushButton#iconBtn:pressed {{
+        background:{c.line_strong};
     }}
     QPushButton#railPlus {{
         background:transparent;
@@ -351,9 +360,12 @@ def style(c: Colors) -> str:
         border-color:{c.ink};
     }}
     QLabel#brand {{
-        font-size:14px;
+        font-size:16px;
         font-weight:700;
         color:{c.ink};
+    }}
+    QLabel#brand:!active {{
+        color:{c.muted};
     }}
     QLabel#railHead {{
         font-size:11px;

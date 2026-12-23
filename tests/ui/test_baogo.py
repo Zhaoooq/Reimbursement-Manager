@@ -8,7 +8,7 @@ from time import monotonic
 from zipfile import ZipFile
 
 import pytest
-from PySide6.QtCore import QEventLoop, QMimeData, QPointF, QTimer, Qt, QUrl
+from PySide6.QtCore import QEventLoop, QMimeData, QPoint, QPointF, QTimer, Qt, QUrl
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPainter, QPdfWriter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -26,7 +26,7 @@ from reimbursement_manager.services.export_service import (
 )
 from reimbursement_manager.services.invoice_service import parse_invoice
 from reimbursement_manager.services.workbench_service import WorkbenchService
-from reimbursement_manager.ui.workbench import media
+from reimbursement_manager.ui.workbench import media, windows_frame
 from reimbursement_manager.ui.workbench.library import ALL, PENDING, ROLE
 from reimbursement_manager.ui.workbench.listing import material_tag
 from reimbursement_manager.ui.workbench.materials import MaterialTile
@@ -53,6 +53,116 @@ def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Workbenc
         w.deleteLater()
         application.processEvents()
         database.dispose()
+
+
+@pytest.mark.parametrize("width", [780, 1366])
+def test_title_row_tracks_panes_and_separates_controls(window: Workbench, width: int) -> None:
+    w = window
+    w.resize(width, 570)
+    w.splitter.setSizes([176, 670, 360])
+    w.lib.sum.setText("¥12,345.67")
+    QApplication.processEvents()
+    bar = w.lib.bar
+    assert w.windowTitle() == bar.brand.text() == "BaoGo"
+    assert not bar.logo.pixmap().isNull()
+    assert bar.brand_panel.width() == w.lib.rail.width()
+    assert bar.tools.x() == w.right.x()
+    assert abs(bar.search.geometry().center().x() - w.lib.middle.geometry().center().x()) <= 1
+    assert w.lib.sum.width() >= w.lib.sum.sizeHint().width()
+    assert w.lib.options.width() >= w.lib.options.sizeHint().width()
+    assert w.lib.add_button.geometry().right() < w.lib.export_button.x()
+
+    hit = windows_frame.hit_test
+    assert hit(bar, QPoint(130, 18), False) == windows_frame.HTCAPTION
+    assert hit(bar, QPoint(2, 1), False) == windows_frame.HTTOPLEFT
+    assert hit(bar, QPoint(width // 2, 1), False) == windows_frame.HTTOP
+    assert hit(bar, QPoint(width - 1, 1), False) == windows_frame.HTTOPRIGHT
+    assert hit(bar, QPoint(width - 1, 1), True) == windows_frame.HTCLIENT
+    assert hit(bar, QPoint(130, bar.height()), False) is None
+    last = bar.brand.mapTo(bar, bar.brand.rect().topRight()).x()
+    for control in (bar.search, bar.theme, bar.settings_btn, *bar.buttons):
+        start = control.mapTo(bar, QPoint())
+        assert start.x() > last
+        last = start.x() + control.width() - 1
+        assert last < width
+        center = control.mapTo(bar, control.rect().center())
+        assert abs(center.y() - bar.rect().center().y()) <= 1
+        expected = windows_frame.HTMAXBUTTON if control is bar.maximize else windows_frame.HTCLIENT
+        assert hit(bar, center, False) == expected
+
+    if QApplication.platformName() == "windows":
+        _assert_native_frame(w)
+
+
+def _assert_native_frame(w: Workbench) -> None:
+    """Test the actual HWND, including non-client geometry and physical DPI."""
+    import ctypes
+    from ctypes import wintypes
+
+    api = ctypes.windll.user32
+    hwnd = wintypes.HWND(w.winId())
+    origin = wintypes.POINT()
+    rect = wintypes.RECT()
+    assert api.ClientToScreen(hwnd, ctypes.byref(origin))
+    assert api.GetWindowRect(hwnd, ctypes.byref(rect))
+    assert origin.y == rect.top and origin.x > rect.left
+    style = api.GetWindowLongW(hwnd, -16)
+    assert style & 0x00070000 == 0x00070000  # Thick frame, maximize and minimize.
+    bar = w.lib.bar
+    for pos, expected in (
+        (QPoint(120, 20), windows_frame.HTCAPTION),
+        (bar.search.geometry().center(), windows_frame.HTCLIENT),
+        (bar.maximize.mapTo(bar, bar.maximize.rect().center()), windows_frame.HTMAXBUTTON),
+    ):
+        x = origin.x + round(pos.x() * w.devicePixelRatioF())
+        y = origin.y + round(pos.y() * w.devicePixelRatioF())
+        screen = ((y & 0xffff) << 16) | (x & 0xffff)
+        assert api.SendMessageW(hwnd, windows_frame.WM_NCHITTEST, 0, screen) == expected
+
+
+def test_caption_actions_respect_editor_validation(
+    window: Workbench, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    w = window
+    bar = w.lib.bar
+    bar.maximize.click()
+    QApplication.processEvents()
+    assert w.isMaximized() and bar.maximize.accessibleName() == "还原"
+    bar.maximize.click()
+    QApplication.processEvents()
+    assert not w.isMaximized() and bar.maximize.toolTip() == "最大化"
+    bar.minimize.click()
+    assert w.isMinimized()
+    w.showNormal()
+    bar.theme.click()
+    assert w.dark and all(button.colors.dark for button in bar.buttons)
+
+    w.begin()
+    w.editor.name.setText("未完成的录入")
+    prompts: list[str] = []
+    monkeypatch.setattr(w.commands, "confirm", lambda title, text: prompts.append(title) or False)
+    bar.close_button.click()
+    assert prompts == ["尚未保存"]
+    assert w.isVisible() and w.watch.isActive() and w.editor.dirty
+    assert w.editor.name.text() == "未完成的录入" and not w.rows
+    w.cancel()
+    bar.close_button.click()
+    assert not w.isVisible() and not w.watch.isActive()
+
+
+def test_caption_search_shortcut_and_clear(window: Workbench) -> None:
+    w = window
+    create(w, "模块A")
+    create(w, "模块B")
+    QTest.keyClick(w.lib.list, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+    assert w.scope == ALL and w.focusWidget() is w.lib.search
+    QTest.keyClicks(w.lib.search, "B")
+    assert w.lib.list.count() == 1 and w.lib.list.item(0).text() == "模块B"
+    bar = w.lib.bar
+    clear = bar.search.mapTo(bar, QPoint(bar.search.width() - 12, 14))
+    assert windows_frame.hit_test(bar, clear, False) == windows_frame.HTCLIENT
+    w.lib.search.clear()
+    assert w.lib.list.count() == 2
 
 
 def png(root: Path, color: str, *, height: int = 250) -> Path:

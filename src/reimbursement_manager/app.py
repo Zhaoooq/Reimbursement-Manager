@@ -173,8 +173,6 @@ def _run_window(
         update_context=update_context,
         trial=trial,
     )
-    if trial:
-        window.setWindowTitle("豹销 BaoGo   ·   独立试用版")
     try:
         if not run_event_loop:
             return 0

@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QEvent, QObject, QSettings, QSignalBlocker, Qt, QThreadPool, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QObject, QSettings, QSignalBlocker, Qt, QThreadPool, QTimer
 from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMainWindow,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from reimbursement_manager.services.invoice_service import read_invoice
 from reimbursement_manager.services.workbench_service import ImportResult, Row, WorkbenchService
 from reimbursement_manager.ui.windows.update_dialog import UpdateContext
+from reimbursement_manager.ui.workbench import windows_frame
 from reimbursement_manager.ui.workbench.commands import Commands
 from reimbursement_manager.ui.workbench.editor import Editor, button, label, money
 from reimbursement_manager.ui.workbench.library import ALL, PENDING, Library
@@ -47,7 +48,7 @@ class Workbench(QMainWindow):
         self._trial = trial
         self._active_settings_dialog: SettingsDialog | None = None
         self.settings = QSettings(str(config_dir / "baogo.ini"), QSettings.Format.IniFormat)
-        self.setWindowTitle("豹销 BaoGo   ·   报销工作台")
+        self.setWindowTitle("BaoGo")
         self.setAcceptDrops(True)
         self.scope = ALL
         self.current_id: int | None = None
@@ -75,6 +76,7 @@ class Workbench(QMainWindow):
         stack.addWidget(self.lib.bar)
         stack.addWidget(self.splitter, 1)
         self.setCentralWidget(central)
+        self.lib.bar.align_panes(self.lib.rail, self.right)
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setStretchFactor(2, 0)
@@ -92,6 +94,15 @@ class Workbench(QMainWindow):
         self.watch = QTimer(self)
         self.watch.timeout.connect(lambda: self.run(self.check_files))
         self.watch.start(1800)
+        if QApplication.platformName() == "windows":
+            windows_frame.extend_title_bar(self)
+
+    def nativeEvent(self, event_type: QByteArray, message: int) -> object:
+        if event_type == b"windows_generic_MSG":
+            result = windows_frame.handle_message(self.lib.bar, int(message))
+            if result is not None:
+                return True, result
+        return super().nativeEvent(event_type, message)
 
     def check_files(self) -> None:
         if (not self.current_id or self.busy or not self.isVisible()

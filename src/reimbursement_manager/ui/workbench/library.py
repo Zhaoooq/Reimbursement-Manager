@@ -4,9 +4,9 @@ from __future__ import annotations
 from collections import Counter
 
 from PySide6.QtCore import QEvent, QModelIndex, QObject, QRect, QRectF, QSize, Qt, QSignalBlocker, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton,
+    QBoxLayout, QFrame, QHBoxLayout, QListWidget, QListWidgetItem, QMenu, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
     QVBoxLayout, QWidget,
 )
@@ -15,12 +15,12 @@ from reimbursement_manager.database.models import ReimbursementBatch
 from reimbursement_manager.domain import ReimbursementStatus
 from reimbursement_manager.services.workbench_service import Row
 from reimbursement_manager.ui.workbench.chrome import (
-    Colors, ElidedLabel, IconButton, NavItemButton, batch_ring_pixmap, brand_logo_pixmap,
-    gear_icon, search_icon, theme_icon,
+    Colors, ElidedLabel, NavItemButton, batch_ring_pixmap,
 )
 from reimbursement_manager.ui.workbench.editor import button, label, money
 from reimbursement_manager.ui.workbench.listing import STATUS, ItemList, warehouse_pending
 from reimbursement_manager.ui.workbench.settings_dialog import SECTION_SETTINGS
+from reimbursement_manager.ui.workbench.title_bar import TitleBar
 
 ALL = -1
 PENDING = 0
@@ -108,43 +108,11 @@ class Library(QObject):
         self._colors = Colors()
         self._can_create = False
 
-        # ── Top Bar (44px) ──
-        self.bar = QFrame()
-        self.bar.setObjectName("topBar")
-        self.bar.setFixedHeight(44)
-        bar_layout = QHBoxLayout(self.bar)
-        bar_layout.setContentsMargins(16, 0, 12, 0)
-        bar_layout.setSpacing(8)
-
-        brand_wrap = QHBoxLayout()
-        brand_wrap.setContentsMargins(0, 0, 0, 0)
-        brand_wrap.setSpacing(8)
-        self.brand_logo = QLabel()
-        self.brand_logo.setFixedSize(24, 24)
-        brand_wrap.addWidget(self.brand_logo)
-        brand_wrap.addWidget(label("豹销", "brand"))
-        bar_layout.addLayout(brand_wrap)
-        bar_layout.addStretch(1)
-
-        self.search = QLineEdit()
-        self.search.setObjectName("search")
-        self.search.setClearButtonEnabled(True)
-        self.search.setFixedHeight(28)
-        self.search.setMinimumWidth(140)
-        self.search.setMaximumWidth(260)
-        self.search.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.search.setPlaceholderText("搜索…")
-        self.search.setToolTip("按名称、商家、订单号或批次搜索 · Ctrl+F 搜全部")
-        self._search_action = QAction(self.search)
-        self.search.addAction(self._search_action, QLineEdit.ActionPosition.LeadingPosition)
-        bar_layout.addWidget(self.search, 2)
-        bar_layout.addStretch(1)
-
-        self.theme = IconButton("切换深色外观", "切换深色")
-        self.settings_btn = IconButton("设置与模板", "设置与模板")
+        self.bar = TitleBar()
+        self.search = self.bar.search
+        self.theme = self.bar.theme
+        self.settings_btn = self.bar.settings_btn
         self.settings_btn.clicked.connect(lambda: self.admin.emit(SECTION_SETTINGS))
-        bar_layout.addWidget(self.theme)
-        bar_layout.addWidget(self.settings_btn)
 
         # ── Left Rail ──
         self.rail = QFrame()
@@ -204,32 +172,36 @@ class Library(QObject):
         self.header_layout = QHBoxLayout(self.header_frame)
         self.header_layout.setContentsMargins(18, 14, 16, 12)
         self.header_layout.setSpacing(8)
+        header_info = QHBoxLayout()
+        actions = QHBoxLayout()
+        self.header_layout.addLayout(header_info, 1)
+        self.header_layout.addLayout(actions)
 
         self.title = ElidedLabel("", "title")
-        self.header_layout.addWidget(self.title, 0)
+        header_info.addWidget(self.title)
 
         self.options = QPushButton("收集中 ▾")
         self.options.setObjectName("statusPill")
         self.options.setCursor(Qt.CursorShape.PointingHandCursor)
         self.options.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.options.setToolTip("点击切换批次状态或管理批次")
-        self.header_layout.addWidget(self.options, 0)
-
-        self.header_layout.addStretch(1)
+        header_info.addWidget(self.options)
+        header_info.addStretch()
 
         self.sum = label("", "total")
         self.sum.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
-        self.header_layout.addWidget(self.sum, 0)
+        actions.addWidget(self.sum)
+        actions.addStretch()
 
         self.add_button = button("+ 发票建项", "ghostBtn")
         self.add_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self.add_button.setToolTip("导入发票 PDF 建项或手动新建物品 (Ctrl+N)")
         self.add_button.clicked.connect(self._open_add_menu)
-        self.header_layout.addWidget(self.add_button, 0)
+        actions.addWidget(self.add_button)
 
         self.export_button = button("导出", "primary")
         self.export_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
-        self.header_layout.addWidget(self.export_button, 0)
+        actions.addWidget(self.export_button)
 
         self.header_frame.installEventFilter(self)
         mid.addWidget(self.header_frame)
@@ -257,6 +229,10 @@ class Library(QObject):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self.header_frame and event.type() == QEvent.Type.Resize:
             compact = self.header_frame.width() < 430
+            # Keep the amount and status legible even at the 300 px pane minimum.
+            self.header_layout.setDirection(
+                QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+            )
             self.add_button.setText("+ 建项" if compact else "+ 发票建项")
             if compact:
                 self.header_layout.setContentsMargins(12, 12, 12, 10)
@@ -268,12 +244,7 @@ class Library(QObject):
 
     def apply_colors(self, colors: Colors) -> None:
         self._colors = colors
-        self.brand_logo.setPixmap(brand_logo_pixmap(24, dark=colors.dark))
-        self._search_action.setIcon(search_icon(colors.subtle))
-        self.theme.setIcon(theme_icon(colors.dark, colors.muted))
-        self.theme.setToolTip("切换浅色外观" if colors.dark else "切换深色外观")
-        self.theme.setAccessibleName("切换浅色" if colors.dark else "切换深色")
-        self.settings_btn.setIcon(gear_icon(colors.muted))
+        self.bar.apply_colors(colors)
         self.pending.set_colors(colors)
         self.all.set_colors(colors)
         self.batch_delegate.colors = colors
