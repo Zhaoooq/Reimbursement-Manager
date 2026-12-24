@@ -24,8 +24,9 @@ from reimbursement_manager.ui.workbench.library import ALL, PENDING, Library
 from reimbursement_manager.ui.workbench.listing import Colors, NIGHT, STATUS, style
 from reimbursement_manager.ui.workbench.materials import Materials
 from reimbursement_manager.ui.workbench.media import ProofView
+from reimbursement_manager.ui.workbench.overview_dialog import OverviewDialog
 from reimbursement_manager.ui.workbench.settings_dialog import (
-    SECTION_SETTINGS, SettingsDialog,
+    SECTION_OVERVIEW, SECTION_SETTINGS, SettingsDialog,
 )
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,7 @@ class Workbench(QMainWindow):
         self._update_context = update_context
         self._trial = trial
         self._active_settings_dialog: SettingsDialog | None = None
+        self._active_overview_dialog: OverviewDialog | None = None
         self.settings = QSettings(str(config_dir / "baogo.ini"), QSettings.Format.IniFormat)
         self.setWindowTitle("BaoGo")
         self.setAcceptDrops(True)
@@ -183,6 +185,8 @@ class Workbench(QMainWindow):
         self.settings.setValue("dark", self.dark)
         if self._active_settings_dialog is not None and self._active_settings_dialog.dark != dark:
             self._active_settings_dialog.apply_theme(dark)
+        if self._active_overview_dialog is not None and self._active_overview_dialog.dark != dark:
+            self._active_overview_dialog.apply_theme(dark)
 
     def toggle_theme(self) -> None:
         self.set_dark(not self.dark)
@@ -191,6 +195,7 @@ class Workbench(QMainWindow):
         self.lib.scope_changed.connect(self.switch)
         self.lib.selected.connect(self.choose)
         self.lib.search.textChanged.connect(self.filter)
+        self.lib.overview_button.clicked.connect(self.open_overview)
         self.lib.theme.clicked.connect(self.toggle_theme)
         self.lib.create_requested.connect(lambda: self.begin())
         self.lib.import_pdf_requested.connect(lambda: self.run(self.choose_pdf))
@@ -560,8 +565,35 @@ class Workbench(QMainWindow):
             self.materials.show()
             self.materials.bind(item, row)
 
+    def create_overview_dialog(self) -> OverviewDialog:
+        """Create a standalone single-page Data Overview modal bound to this workbench."""
+        dialog = OverviewDialog(
+            self.services,
+            dark=self.dark,
+            parent=self,
+        )
+        dialog.batch_selected.connect(self._jump_to_batch)
+        return dialog
+
+    def _jump_to_batch(self, batch_id: int) -> None:
+        if batch_id not in self.batches:
+            self.reload(batch_id)
+            return
+        self.switch(batch_id)
+
+    def open_overview(self) -> None:
+        if not self.flush():
+            return
+        dialog = self.create_overview_dialog()
+        self._active_overview_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._active_overview_dialog = None
+            dialog.deleteLater()
+
     def create_settings_dialog(self, page: int | str = SECTION_SETTINGS) -> SettingsDialog:
-        """Create a themed v3 Settings & Management modal bound to this workbench."""
+        """Create a themed v3 Settings & Templates modal bound to this workbench."""
         return SettingsDialog(
             self.services,
             dark=self.dark,
@@ -574,6 +606,9 @@ class Workbench(QMainWindow):
         )
 
     def manage(self, page: int | str = SECTION_SETTINGS) -> None:
+        if page in (SECTION_OVERVIEW, 0):
+            self.open_overview()
+            return
         if not self.flush():
             return
         dialog = self.create_settings_dialog(page)
@@ -586,6 +621,8 @@ class Workbench(QMainWindow):
             dialog.deleteLater()
         if changed:
             self.reload(self.scope, self.current_id)
+
+    open_settings = manage
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self.flush() and not self.commands.confirm("尚未保存", "放弃未保存的编辑并退出？"):

@@ -137,14 +137,14 @@ _TITLEBAR_GLYPH_SVG_TEMPLATE = """<svg xmlns="http://www.w3.org/2000/svg" viewBo
 </svg>"""
 
 
-def titlebar_glyph_svg(dark: bool = False) -> str:
+def titlebar_glyph_svg(dark: bool = False, *, bg_cut: str | None = None) -> str:
     """Return the frameless S1 micro-ear receipt SVG for Light or Dark titlebars."""
     if dark:
         return _TITLEBAR_GLYPH_SVG_TEMPLATE.format(
-            sheetFill="#F8FAFC", barMuted="#94A3B8", bgCut="#0B1120"
+            sheetFill="#F8FAFC", barMuted="#94A3B8", bgCut=bg_cut or "#0B1120"
         )
     return _TITLEBAR_GLYPH_SVG_TEMPLATE.format(
-        sheetFill="#0F172A", barMuted="#CBD5E1", bgCut="#F1F5F9"
+        sheetFill="#0F172A", barMuted="#CBD5E1", bgCut=bg_cut or "#F1F5F9"
     )
 
 
@@ -170,9 +170,17 @@ def brand_logo_pixmap(size: int = 24, dark: bool = False, *, dpr: float = 2.0) -
     return _render_svg_pixmap(APP_ICON_SQUIRCLE_SVG, size, dpr=dpr)
 
 
-def titlebar_logo_pixmap(size: int = 22, dark: bool = False, *, dpr: float = 2.0) -> QPixmap:
-    """Render the frameless S1 titlebar glyph matching the active Light/Dark theme."""
-    return _render_svg_pixmap(titlebar_glyph_svg(dark=dark), size, dpr=dpr)
+def titlebar_logo_pixmap(
+    size: int = 22,
+    dark: bool = False,
+    *,
+    bg_cut: str | None = None,
+    dpr: float = 2.0,
+) -> QPixmap:
+    """Render the frameless S1 titlebar glyph matching the active surface background."""
+    return _render_svg_pixmap(
+        titlebar_glyph_svg(dark=dark, bg_cut=bg_cut), size, dpr=dpr
+    )
 
 
 def draw_lightning(p: QPainter, rect: QRectF, color: str) -> None:
@@ -303,6 +311,20 @@ def theme_icon(dark: bool, color: str, size: int = 16) -> QIcon:
         moon.cubicTo(13.3, 14.2, 17.0, 15.1, 20.2, 14.5)
         moon.closeSubpath()
         p.drawPath(moon)
+    p.end()
+    return QIcon(pm)
+
+
+def overview_icon(color: str, size: int = 16) -> QIcon:
+    """Minimalist 3-bar statistics icon matching the titlebar stroke language."""
+    pm, p = _scaled_canvas(size, size)
+    p.scale(size / 24.0, size / 24.0)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(QColor(color), 1.8, Qt.PenStyle.SolidLine,
+                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.drawRoundedRect(QRectF(3.8, 12.2, 4.0, 7.8), 1.1, 1.1)
+    p.drawRoundedRect(QRectF(10.0, 4.5, 4.0, 15.5), 1.1, 1.1)
+    p.drawRoundedRect(QRectF(16.2, 8.5, 4.0, 11.5), 1.1, 1.1)
     p.end()
     return QIcon(pm)
 

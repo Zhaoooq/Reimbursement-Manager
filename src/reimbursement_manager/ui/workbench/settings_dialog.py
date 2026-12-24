@@ -1,14 +1,11 @@
-"""v3 Settings & Management modal dialog for BaoGo workbench.
+"""v3 Settings & Template management modal dialog for BaoGo workbench.
 
-Replaces the legacy six-item MainWindow shell with a compact, dual-theme modal
-containing only low-frequency management views:
-  1. 材料模板 (Material Templates + v3 Template Editor / Custom Material Type dialogs)
-  2. 设置与备份 (Appearance sync, Archive directory, Backup & Restore, About / Updates)
-  3. 数据概览 (Restrained batch & monetary summary without legacy pending-list duplication)
+Contains low-frequency configuration and template management views:
+  1. 设置与备份 (Appearance sync, Archive directory, Backup & Restore, About / Updates)
+  2. 材料模板 (Material Templates + v3 Template Editor / Custom Material Type dialogs)
 """
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Callable
 import logging
 import os
@@ -23,7 +20,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -39,7 +35,6 @@ from PySide6.QtWidgets import (
 from sqlalchemy.exc import SQLAlchemyError
 
 from reimbursement_manager.database.models import MaterialType, Template
-from reimbursement_manager.domain import ReimbursementStatus
 from reimbursement_manager.services.desktop_integration_service import (
     DesktopIntegrationError,
     DesktopIntegrationService,
@@ -69,17 +64,13 @@ from reimbursement_manager.ui.windows.update_dialog import (
 )
 from reimbursement_manager.ui.workbench.chrome import (
     Colors,
-    ElidedLabel,
     FlowLayout,
     NIGHT,
-    batch_ring_pixmap,
     brand_logo_pixmap,
-    draw_chart,
     draw_layers,
     draw_sliders,
+    titlebar_logo_pixmap,
 )
-from reimbursement_manager.ui.workbench.editor import money
-from reimbursement_manager.ui.workbench.listing import STATUS, warehouse_pending
 from reimbursement_manager.updater import UPDATE_FLAG
 from reimbursement_manager.version import __version__
 
@@ -92,7 +83,6 @@ SECTION_OVERVIEW = "overview"
 LEGACY_PAGE_TO_SECTION: dict[int, str] = {
     4: SECTION_TEMPLATES,
     5: SECTION_SETTINGS,
-    0: SECTION_OVERVIEW,
 }
 
 _FONT_STACK = '"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif'
@@ -100,11 +90,11 @@ _FONT_STACK = '"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-ser
 
 def resolve_section(page: int | str) -> str:
     """Map either a v3 section key or legacy integer index to a valid section key."""
-    if isinstance(page, str) and page in (SECTION_TEMPLATES, SECTION_SETTINGS, SECTION_OVERVIEW):
+    if isinstance(page, str) and page in (SECTION_SETTINGS, SECTION_TEMPLATES):
         return page
     if isinstance(page, int):
-        return LEGACY_PAGE_TO_SECTION.get(page, SECTION_TEMPLATES)
-    return SECTION_TEMPLATES
+        return LEGACY_PAGE_TO_SECTION.get(page, SECTION_SETTINGS)
+    return SECTION_SETTINGS
 
 
 def settings_dialog_style(c: Colors) -> str:
@@ -604,10 +594,8 @@ class SettingsNavButton(QPushButton):
         icon_color = c.orange if checked else c.ink if hovered else c.muted
         if self._icon_kind == "layers":
             draw_layers(p, icon_rect, icon_color)
-        elif self._icon_kind == "sliders":
-            draw_sliders(p, icon_rect, icon_color)
         else:
-            draw_chart(p, icon_rect, icon_color)
+            draw_sliders(p, icon_rect, icon_color)
 
         tf = QFont(self.font())
         tf.setPixelSize(13)
@@ -1071,7 +1059,7 @@ class SettingsDialog(QDialog):
         self.changed = False
 
         self.setObjectName("settingsDialog")
-        self.setWindowTitle("豹销 BaoGo · 设置与管理")
+        self.setWindowTitle("BaoGo · 设置与模板")
         self.setMinimumSize(680, 460)
         self.resize(840, 620)
 
@@ -1092,7 +1080,7 @@ class SettingsDialog(QDialog):
         brand_row.setSpacing(8)
         self.brand_logo = QLabel()
         self.brand_logo.setFixedSize(20, 20)
-        brand_title = QLabel("设置与管理")
+        brand_title = QLabel("设置与模板")
         brand_title.setObjectName("railBrand")
         brand_row.addWidget(self.brand_logo)
         brand_row.addWidget(brand_title)
@@ -1101,9 +1089,8 @@ class SettingsDialog(QDialog):
 
         self.nav_buttons: dict[str, SettingsNavButton] = {}
         for key, title, icon_kind in (
-            (SECTION_TEMPLATES, "材料模板", "layers"),
             (SECTION_SETTINGS, "设置与备份", "sliders"),
-            (SECTION_OVERVIEW, "数据概览", "chart"),
+            (SECTION_TEMPLATES, "材料模板", "layers"),
         ):
             btn = SettingsNavButton(title, icon_kind, key)
             btn.clicked.connect(lambda _=False, s=key: self.select_section(s))
@@ -1127,9 +1114,8 @@ class SettingsDialog(QDialog):
 
         self.pages = QStackedWidget()
         self._page_widgets: dict[str, QWidget] = {
-            SECTION_TEMPLATES: self._build_templates_page(),
             SECTION_SETTINGS: self._build_settings_page(),
-            SECTION_OVERVIEW: self._build_overview_page(),
+            SECTION_TEMPLATES: self._build_templates_page(),
         }
         for widget in self._page_widgets.values():
             self.pages.addWidget(widget)
@@ -1152,19 +1138,20 @@ class SettingsDialog(QDialog):
         for key, widget in self._page_widgets.items():
             if widget is current:
                 return key
-        return SECTION_TEMPLATES
+        return SECTION_SETTINGS
 
     def apply_theme(self, dark: bool) -> None:
         self._dark = dark
         self._colors = NIGHT if dark else Colors()
         self.setStyleSheet(settings_dialog_style(self._colors))
         dpr = max(2.0, self.devicePixelRatioF())
-        self.brand_logo.setPixmap(brand_logo_pixmap(20, dark=dark, dpr=dpr))
+        self.brand_logo.setPixmap(
+            titlebar_logo_pixmap(20, dark=dark, bg_cut=self._colors.rail, dpr=dpr)
+        )
         self.about_logo.setPixmap(brand_logo_pixmap(36, dark=dark, dpr=dpr))
         for btn in self.nav_buttons.values():
             btn.set_colors(self._colors)
         self._sync_theme_segment()
-        self.refresh_overview()
 
     def _switch_theme(self, dark: bool) -> None:
         if dark == self._dark:
@@ -1186,8 +1173,6 @@ class SettingsDialog(QDialog):
         self.pages.setCurrentWidget(self._page_widgets[key])
         if key == SECTION_TEMPLATES:
             self.refresh_templates()
-        elif key == SECTION_OVERVIEW:
-            self.refresh_overview()
 
     # ── Section 1: Material Templates ───────────────────────────────────────
 
@@ -1877,189 +1862,6 @@ class SettingsDialog(QDialog):
         app = QApplication.instance()
         if app is not None:
             app.quit()
-
-    # ── Section 3: Data Overview (Pure Restrained Statistics) ───────────────
-
-    def _build_overview_page(self) -> QWidget:
-        page = QWidget()
-        page.setObjectName("overviewSectionPage")
-        outer = QVBoxLayout(page)
-        outer.setContentsMargins(0, 0, 0, 0)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        outer.addWidget(scroll)
-
-        content = QWidget()
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(28, 24, 28, 24)
-        layout.setSpacing(18)
-
-        header = QVBoxLayout()
-        header.setSpacing(3)
-        title = QLabel("数据概览")
-        title.setObjectName("pageHeading")
-        subtitle = QLabel("报销批次与各状态金额进度汇总")
-        subtitle.setObjectName("pageSubheading")
-        header.addWidget(title)
-        header.addWidget(subtitle)
-        layout.addLayout(header)
-
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(10)
-        self._metric_values: dict[str, QLabel] = {}
-        self._metric_footnotes: dict[str, QLabel] = {}
-
-        metric_specs = (
-            ("batches", "报销批次", ""),
-            ("collecting", "收集中", "warn"),
-            ("submitted", "已提交", ""),
-            ("reimbursed", "已报销", "good"),
-        )
-        for col, (key, title_text, accent) in enumerate(metric_specs):
-            card = QFrame()
-            card.setObjectName("metricCard")
-            cl = QVBoxLayout(card)
-            cl.setContentsMargins(14, 12, 14, 12)
-            cl.setSpacing(4)
-            ml = QLabel(title_text)
-            ml.setObjectName("metricLabel")
-            mv = QLabel("—")
-            mv.setObjectName("metricValue")
-            if accent:
-                mv.setProperty("accent", accent)
-            mf = QLabel("")
-            mf.setObjectName("metricFootnote")
-            cl.addWidget(ml)
-            cl.addWidget(mv)
-            cl.addWidget(mf)
-            grid.addWidget(card, 0, col)
-            grid.setColumnStretch(col, 1)
-            self._metric_values[key] = mv
-            self._metric_footnotes[key] = mf
-        layout.addLayout(grid)
-
-        progress_header = QHBoxLayout()
-        progress_header.addWidget(self._group_heading("批次进度"))
-        progress_header.addStretch()
-        self.overview_batch_count = QLabel("")
-        self.overview_batch_count.setObjectName("groupHeading")
-        progress_header.addWidget(self.overview_batch_count)
-        layout.addLayout(progress_header)
-
-        self.overview_batches_card = QFrame()
-        self.overview_batches_card.setObjectName("overviewCard")
-        self.overview_batches_layout = QVBoxLayout(self.overview_batches_card)
-        self.overview_batches_layout.setContentsMargins(16, 12, 16, 12)
-        self.overview_batches_layout.setSpacing(10)
-        layout.addWidget(self.overview_batches_card)
-
-        layout.addStretch()
-        scroll.setWidget(content)
-        return page
-
-    def refresh_overview(self) -> None:
-        batches = list(reversed(self.services.batches.list_batches()))
-        rows = self.services.list_rows()
-        all_rows = list(rows.values())
-
-        collecting_rows = [r for r in all_rows if r.item.status == ReimbursementStatus.COLLECTING]
-        submitted_rows = [r for r in all_rows if r.item.status == ReimbursementStatus.SUBMITTED]
-        reimbursed_rows = [r for r in all_rows if r.item.status == ReimbursementStatus.REIMBURSED]
-
-        collecting_cents = sum(r.item.total_amount_cents for r in collecting_rows)
-        submitted_cents = sum(r.item.total_amount_cents for r in submitted_rows)
-        reimbursed_cents = sum(r.item.total_amount_cents for r in reimbursed_rows)
-        pending_count = sum(1 for r in collecting_rows if r.pending)
-
-        self._metric_values["batches"].setText(str(len(batches)))
-        self._metric_footnotes["batches"].setText(f"共 {len(all_rows)} 件物品")
-
-        self._metric_values["collecting"].setText(money(collecting_cents))
-        self._metric_values["collecting"].setProperty("accent", "warn" if pending_count else "")
-        _repolish(self._metric_values["collecting"])
-        self._metric_footnotes["collecting"].setText(
-            f"{len(collecting_rows)} 件 · {pending_count} 件待补齐"
-            if pending_count
-            else f"{len(collecting_rows)} 件 · 已齐备"
-        )
-
-        self._metric_values["submitted"].setText(money(submitted_cents))
-        self._metric_footnotes["submitted"].setText(f"{len(submitted_rows)} 件待打款")
-
-        self._metric_values["reimbursed"].setText(money(reimbursed_cents))
-        self._metric_values["reimbursed"].setProperty("accent", "good" if reimbursed_cents > 0 else "")
-        _repolish(self._metric_values["reimbursed"])
-        self._metric_footnotes["reimbursed"].setText(f"{len(reimbursed_rows)} 件已完成")
-
-        self.overview_batch_count.setText(f"共 {len(batches)} 个批次")
-
-        while self.overview_batches_layout.count():
-            child = self.overview_batches_layout.takeAt(0)
-            if child.widget() is not None:
-                child.widget().deleteLater()
-
-        if not batches:
-            empty = QLabel("暂无报销批次")
-            empty.setObjectName("rowDesc")
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty.setContentsMargins(0, 16, 0, 16)
-            self.overview_batches_layout.addWidget(empty)
-            return
-
-        totals_by_batch = Counter(r.item.batch_id for r in all_rows)
-        ready_by_batch = Counter(
-            r.item.batch_id for r in all_rows
-            if not r.missing and not r.final_missing and not warehouse_pending(r)
-        )
-        amount_by_batch: Counter[int] = Counter()
-        for r in all_rows:
-            amount_by_batch[r.item.batch_id] += r.item.total_amount_cents
-
-        for idx, batch in enumerate(batches):
-            if idx > 0:
-                self.overview_batches_layout.addWidget(_divider())
-            row_widget = QWidget()
-            rl = QHBoxLayout(row_widget)
-            rl.setContentsMargins(0, 2, 0, 2)
-            rl.setSpacing(10)
-
-            done = ready_by_batch[batch.id]
-            total = totals_by_batch[batch.id]
-
-            ring = QLabel()
-            ring.setFixedSize(16, 16)
-            ring.setPixmap(batch_ring_pixmap(done, total, self._colors, 16))
-            rl.addWidget(ring)
-
-            name_lbl = ElidedLabel(batch.name, "rowTitle")
-            name_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            rl.addWidget(name_lbl, 1)
-
-            status_lbl = QLabel(STATUS[batch.status])
-            status_lbl.setObjectName("statusTag")
-            status_lbl.setProperty("status", batch.status.value)
-            rl.addWidget(status_lbl)
-
-            prog_text = QLabel(f"{done}/{total} 齐备" if total else "0 件")
-            prog_text.setObjectName("batchProgressText")
-            prog_text.setFixedWidth(64)
-            prog_text.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            rl.addWidget(prog_text)
-
-            ratio = (done / total) if total else 0.0
-            bar = ThinProgressBar(ratio, total > 0 and done >= total, self._colors)
-            rl.addWidget(bar)
-
-            amt_lbl = QLabel(money(amount_by_batch[batch.id]))
-            amt_lbl.setObjectName("tabularAmount")
-            amt_lbl.setMinimumWidth(88)
-            amt_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            rl.addWidget(amt_lbl)
-
-            self.overview_batches_layout.addWidget(row_widget)
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         if self._check_worker is not None:

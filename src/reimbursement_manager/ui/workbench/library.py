@@ -110,6 +110,7 @@ class Library(QObject):
 
         self.bar = TitleBar()
         self.search = self.bar.search
+        self.overview_button = self.bar.overview_button
         self.theme = self.bar.theme
         self.settings_btn = self.bar.settings_btn
         self.settings_btn.clicked.connect(lambda: self.admin.emit(SECTION_SETTINGS))
