@@ -82,7 +82,97 @@ def style(c: Colors) -> str:
     }}
     QFrame#listHeader {{
         background:{c.paper};
-        border-bottom:1px solid {c.line};
+    }}
+    QFrame#homeRow {{
+        border:1px solid transparent;
+        border-radius:9px;
+    }}
+    QFrame#homeRow[active="true"] {{
+        background:{c.card};
+        border-color:{c.line};
+    }}
+    QPushButton#homeAll {{
+        background:transparent;
+        border:1px solid transparent;
+        text-align:left;
+        color:{c.muted};
+        padding:0 0 0 7px;
+        min-height:34px;
+        font-size:13px;
+        font-weight:500;
+    }}
+    QPushButton#homeAll:checked {{
+        color:{c.ink};
+        font-weight:700;
+    }}
+    QPushButton#homeAll:hover, QPushButton#toggleOverview:hover {{
+        background:{c.hover};
+        color:{c.ink};
+    }}
+    QPushButton#pendingBadge {{
+        border:1px solid transparent;
+        background:{c.warm};
+        color:{c.accent};
+        border-radius:10px;
+        padding:0 5px;
+        min-height:20px;
+        font-size:11px;
+        font-weight:700;
+    }}
+    QPushButton#toggleOverview {{
+        background:transparent;
+        border:1px solid transparent;
+        padding:4px;
+        color:{c.muted};
+        font-weight:500;
+    }}
+    QFrame#overviewStrip {{
+        background:{c.soft};
+        border-radius:10px;
+    }}
+    QFrame#metricDivider {{ background:{c.line}; }}
+    QFrame#metricDot {{ border-radius:3px; background:#668cdf; }}
+    QFrame#metricDot[status="collecting"] {{ background:{c.orange}; }}
+    QFrame#metricDot[status="reimbursed"] {{ background:{c.good}; }}
+    QLabel#metricHeading, QLabel#subtotal {{
+        color:{c.muted};
+        font-size:11px;
+        font-weight:500;
+    }}
+    QLabel#metricAmount {{ font-weight:700; }}
+    QFrame#homeFilters {{ border-bottom:1px solid {c.line}; }}
+    QPushButton#allTab, QPushButton#pendingTab {{
+        background:transparent;
+        border:1px solid transparent;
+        border-bottom:2px solid transparent;
+        border-radius:0;
+        padding:6px 2px;
+        color:{c.muted};
+        font-weight:500;
+    }}
+    QPushButton#allTab:checked {{
+        color:{c.ink};
+        border-bottom-color:{c.ink};
+        font-weight:700;
+    }}
+    QPushButton#pendingTab:checked {{
+        color:{c.accent};
+        border-bottom-color:{c.orange};
+        font-weight:700;
+    }}
+    QPushButton#allTab:hover, QPushButton#pendingTab:hover {{ background:{c.soft}; }}
+    QFrame#readyRow {{ background:{c.cool}; border-radius:6px; }}
+    QPushButton#reviewBatch {{
+        color:{c.good_ink};
+        background:transparent;
+        border:1px solid transparent;
+        padding:2px 5px;
+    }}
+    QPushButton#homeAll:focus, QPushButton#pendingBadge:focus,
+    QPushButton#pendingBadge:hover, QPushButton#toggleOverview:focus,
+    QPushButton#allTab:focus, QPushButton#pendingTab:focus,
+    QPushButton#reviewBatch:hover, QPushButton#reviewBatch:focus {{
+        border-color:{c.orange};
     }}
     QFrame#right {{
         background:{c.soft};
@@ -493,8 +583,7 @@ class RowPainter(QStyledItemDelegate):
     def _layout_two_lines(self, row: Row, width: int, font: QFont) -> bool:
         pills = _row_pills(row)
         has_qty = row.item.quantity != 1
-        has_batch = row.item.batch_id in self.cross_batch
-        if not pills and not has_qty and not has_batch:
+        if not pills and not has_qty:
             return False
         # Measure whether title + extras comfortably fit on one line without truncating title.
         amount = money(row.item.total_amount_cents)
@@ -517,11 +606,11 @@ class RowPainter(QStyledItemDelegate):
             extras_w += pfm.horizontalAdvance(f"×{row.item.quantity}") + 8
         for text, _ in pills:
             extras_w += pfm.horizontalAdvance(text) + 20
-        if has_batch:
-            extras_w += min(96, pfm.horizontalAdvance(self.cross_batch[row.item.batch_id]) + 10)
         return (title_w + extras_w + 8) > avail
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        if self.cross_batch:
+            return QSize(80, 62)
         row = self.rows.get(index.data(Qt.ItemDataRole.UserRole))
         view_w = option.widget.viewport().width() if option.widget else 420
         if row and self._layout_two_lines(row, view_w, option.font):
@@ -588,14 +677,18 @@ class RowPainter(QStyledItemDelegate):
         amount_w = max(68, afm.horizontalAdvance(amount) + 6)
         amount_x = int(card.right() - 14.0 - amount_w)
         p.setPen(QColor(c.ink if selected else c.muted))
-        p.drawText(QRect(amount_x, int(card.top()), amount_w, int(card.height())),
+        narrow = bool(self.cross_batch) and r.width() < 430
+        amount_rect = QRect(amount_x, int(card.top()), amount_w, int(card.height()))
+        if narrow:
+            amount_rect.setHeight(35)
+        p.drawText(amount_rect,
                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, amount)
 
         content_left = int(card.left() + 16.0 + 18.0 + 12.0)
         content_right = amount_x - 10
         avail_w = max(20, content_right - content_left)
 
-        two_lines = self._layout_two_lines(row, r.width(), p.font())
+        two_lines = bool(self.cross_batch) or self._layout_two_lines(row, r.width(), p.font())
 
         # Title
         tf = QFont(p.font())
@@ -610,6 +703,37 @@ class RowPainter(QStyledItemDelegate):
         pf.setWeight(QFont.Weight.DemiBold)
         pfm = QFontMetrics(pf)
 
+        if self.cross_batch:
+            # Reserve a second line for the batch even when there are multiple exceptions.
+            right = int(card.right() - 14) if narrow else content_right
+            ey = int(card.top() + (30 if narrow else 19))
+            eh = 19
+            for pill_text, is_amber in reversed(pills):
+                pw = pfm.horizontalAdvance(pill_text) + 14
+                if right - pw < content_left + 60:
+                    continue
+                pill_rect = QRectF(right - pw, ey, pw, eh)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(c.amber_soft if is_amber else c.warm))
+                p.drawRoundedRect(pill_rect, 7, 7)
+                p.setPen(QColor(c.amber_ink if is_amber else c.accent))
+                p.setFont(pf)
+                p.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, pill_text)
+                right -= pw + 6
+            title_width = avail_w if narrow else right - content_left
+            title = item.name + (f"  ×{item.quantity}" if item.quantity != 1 else "")
+            align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            p.setFont(tf)
+            p.setPen(QColor(c.ink))
+            p.drawText(QRect(content_left, int(card.top()) + 7, title_width, 20), align,
+                       tfm.elidedText(title, Qt.TextElideMode.ElideRight, title_width))
+            subtitle = f"{self.cross_batch[item.batch_id]} · {STATUS[item.status]}"
+            p.setFont(pf)
+            p.setPen(QColor(c.muted))
+            p.drawText(QRect(content_left, int(card.top()) + 30, right - content_left, eh), align,
+                       pfm.elidedText(subtitle, Qt.TextElideMode.ElideRight, right - content_left))
+            p.restore()
+            return
         if two_lines:
             line1_rect = QRect(content_left, int(card.top() + 9), avail_w, 22)
             p.drawText(line1_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
@@ -626,7 +750,7 @@ class RowPainter(QStyledItemDelegate):
             eh = 19
             ey = int(card.center().y() - eh / 2.0)
 
-        # Draw optional qty, exception pills, and cross-batch tag
+        # Draw optional qty and exception pills in the batch view.
         p.setFont(pf)
         if item.quantity != 1 and ex < content_right - 16:
             qty_text = f"×{item.quantity}"
@@ -646,13 +770,6 @@ class RowPainter(QStyledItemDelegate):
             p.setPen(QColor(c.amber_ink if is_amber else c.accent))
             p.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, pill_text)
             ex += int(pw) + 6
-
-        batch_name = self.cross_batch.get(item.batch_id)
-        if batch_name and ex < content_right - 24:
-            bw = max(24, content_right - ex)
-            p.setPen(QColor(c.subtle))
-            p.drawText(QRect(ex, ey, bw, eh), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                       pfm.elidedText(batch_name, Qt.TextElideMode.ElideRight, bw))
 
         p.restore()
 

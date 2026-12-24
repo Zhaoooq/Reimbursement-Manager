@@ -88,15 +88,21 @@ class StoragePathService:
         *,
         attachment_id: int,
         relative_path: str | PurePosixPath,
+        avoid_collision: bool = False,
     ) -> Path:
         if attachment_id <= 0:
             raise ValueError("attachment_id must be greater than zero")
         normalized_relative_path = self._normalize_relative_path(relative_path)
-        return self._archive_root.joinpath(
-            ".trash",
-            f"{attachment_id:08d}",
-            *normalized_relative_path.parts,
-        )
+        trash = self._archive_root / ".trash"
+        bucket = f"{attachment_id:08d}"
+        path = trash / bucket / normalized_relative_path
+        # SQLite may reuse the last attachment ID after an undo. Keep previous
+        # imports recoverable, including the automatically merged payment image.
+        attempt = 1
+        while avoid_collision and path.exists():
+            attempt += 1
+            path = trash / f"{bucket}_{attempt}" / normalized_relative_path
+        return path
 
     def resolve_relative_path(
         self, relative_path: str | PurePosixPath

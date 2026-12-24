@@ -1,4 +1,4 @@
-"""Top bar, left navigation rail, batch progress list, and merged single-line item header."""
+"""Navigation, batch progress, and the shared item list for BaoGo."""
 from __future__ import annotations
 
 from collections import Counter
@@ -15,9 +15,10 @@ from reimbursement_manager.database.models import ReimbursementBatch
 from reimbursement_manager.domain import ReimbursementStatus
 from reimbursement_manager.services.workbench_service import Row
 from reimbursement_manager.ui.workbench.chrome import (
-    Colors, ElidedLabel, NavItemButton, batch_ring_pixmap,
+    Colors, ElidedLabel, batch_ring_pixmap, overview_icon, rail_icon,
 )
 from reimbursement_manager.ui.workbench.editor import button, label, money
+from reimbursement_manager.ui.workbench.home import HomeButton, HomeFilters, OverviewStrip
 from reimbursement_manager.ui.workbench.listing import STATUS, ItemList, warehouse_pending
 from reimbursement_manager.ui.workbench.settings_dialog import SECTION_SETTINGS
 from reimbursement_manager.ui.workbench.title_bar import TitleBar
@@ -70,14 +71,14 @@ class BatchRowDelegate(QStyledItemDelegate):
         p.drawPixmap(ring_x, ring_y, ring)
 
         right_edge = int(card.right() - 10)
-        if total > 0 and done < total:
+        if total > 0:
             frac = f"{done}/{total}"
             ff = QFont(p.font())
             ff.setPixelSize(11)
             ff.setWeight(QFont.Weight.DemiBold)
             p.setFont(ff)
             fw = QFontMetrics(ff).horizontalAdvance(frac)
-            p.setPen(QColor(c.subtle))
+            p.setPen(QColor(c.muted))
             p.drawText(QRect(right_edge - fw, int(card.top()), fw, int(card.height())),
                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, frac)
             right_edge -= fw + 8
@@ -97,6 +98,7 @@ class BatchRowDelegate(QStyledItemDelegate):
 
 class Library(QObject):
     scope_changed = Signal(int)
+    filter_requested = Signal(int)
     selected = Signal(int)
     export = Signal(int)
     admin = Signal(object)
@@ -107,10 +109,10 @@ class Library(QObject):
         super().__init__()
         self._colors = Colors()
         self._can_create = False
+        self.scope = ALL
 
         self.bar = TitleBar()
         self.search = self.bar.search
-        self.overview_button = self.bar.overview_button
         self.theme = self.bar.theme
         self.settings_btn = self.bar.settings_btn
         self.settings_btn.clicked.connect(lambda: self.admin.emit(SECTION_SETTINGS))
@@ -123,11 +125,22 @@ class Library(QObject):
         left.setContentsMargins(10, 16, 10, 12)
         left.setSpacing(3)
 
-        self.pending = NavItemButton("待补齐", "lightning", warn_pill=True)
-        self.all = NavItemButton("全部", "grid", warn_pill=False)
-        for control, scope in ((self.pending, PENDING), (self.all, ALL)):
-            control.clicked.connect(lambda _=False, s=scope: self.scope_changed.emit(s))
-            left.addWidget(control)
+        self.home = QFrame()
+        self.home.setObjectName("homeRow")
+        home = QHBoxLayout(self.home)
+        home.setContentsMargins(0, 0, 5, 0)
+        home.setSpacing(1)
+        self.all = HomeButton("全部物品", "homeAll")
+        self.all.setCheckable(True)
+        self.all.setIconSize(QSize(15, 15))
+        self.all.clicked.connect(lambda: self.scope_changed.emit(ALL))
+        home.addWidget(self.all, 1)
+        # The badge is a sibling of the navigation button, so activation is exclusive.
+        self.pending = HomeButton("", "pendingBadge")
+        self.pending.setIconSize(QSize(12, 12))
+        self.pending.clicked.connect(lambda: self.scope_changed.emit(PENDING))
+        home.addWidget(self.pending)
+        left.addWidget(self.home)
 
         left.addSpacing(9)
         sep = QFrame()
@@ -137,7 +150,7 @@ class Library(QObject):
 
         group = QHBoxLayout()
         group.setContentsMargins(10, 0, 4, 2)
-        group.addWidget(label("批次", "railHead"))
+        group.addWidget(label("报销批次", "railHead"))
         group.addStretch()
         self.add_batch = QPushButton("+")
         self.add_batch.setObjectName("railPlus")
@@ -204,8 +217,28 @@ class Library(QObject):
         self.export_button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         actions.addWidget(self.export_button)
 
+        self.overview_button = HomeButton("数据概览", "toggleOverview")
+        self.overview_button.setIconSize(QSize(14, 14))
+        self.overview_button.setCheckable(True)
+        self.overview_button.setAccessibleName("数据概览")
+        actions.addWidget(self.overview_button)
         self.header_frame.installEventFilter(self)
         mid.addWidget(self.header_frame)
+
+        self.home_panel = QFrame()
+        panel = QVBoxLayout(self.home_panel)
+        panel.setContentsMargins(12, 0, 12, 0)
+        panel.setSpacing(4)
+        self.overview = OverviewStrip()
+        panel.addWidget(self.overview)
+        self.filters = HomeFilters()
+        self.filters.all.clicked.connect(lambda: self.filter_requested.emit(ALL))
+        self.filters.pending.clicked.connect(lambda: self.filter_requested.emit(PENDING))
+        self.filters.review_requested.connect(self.export)
+        panel.addWidget(self.filters)
+        mid.addWidget(self.home_panel)
+        self.overview_button.toggled.connect(self._show_overview)
+        self.overview_button.setChecked(True)
 
         self.list = ItemList()
         self.list.currentItemChanged.connect(
@@ -218,9 +251,7 @@ class Library(QObject):
         self.stack.addWidget(self.empty)
         mid.addWidget(self.stack, 1)
 
-        self.scope = ALL
         self.export_button.clicked.connect(lambda: self.export.emit(self.scope))
-        self.hold_batches: set[int] = set()
         self.apply_colors(self._colors)
 
     @property
@@ -229,25 +260,31 @@ class Library(QObject):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self.header_frame and event.type() == QEvent.Type.Resize:
-            compact = self.header_frame.width() < 430
-            # Keep the amount and status legible even at the 300 px pane minimum.
-            self.header_layout.setDirection(
-                QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
-            )
-            self.add_button.setText("+ 建项" if compact else "+ 发票建项")
-            if compact:
-                self.header_layout.setContentsMargins(12, 12, 12, 10)
-                self.header_layout.setSpacing(6)
-            else:
-                self.header_layout.setContentsMargins(18, 14, 16, 12)
-                self.header_layout.setSpacing(8)
+            self._layout_header()
         return super().eventFilter(watched, event)
+
+    def _layout_header(self) -> None:
+        compact = self.header_frame.width() < 430
+        batch = self.scope > 0
+        self.header_layout.setDirection(
+            QBoxLayout.Direction.TopToBottom if batch and compact else QBoxLayout.Direction.LeftToRight
+        )
+        self.add_button.setText("+ 建项" if compact else "+ 发票建项")
+        inset = 12 if compact else 16
+        self.header_layout.setContentsMargins(inset, 12, inset, 10 if batch else 8)
+        self.header_layout.setSpacing(6 if compact else 8)
+
+    def _show_overview(self, expanded: bool) -> None:
+        self.overview.setVisible(expanded)
+        self.overview_button.setText("数据概览  ▴" if expanded else "数据概览  ▾")
+        self.overview_button.setToolTip("收起数据概览" if expanded else "展开数据概览")
 
     def apply_colors(self, colors: Colors) -> None:
         self._colors = colors
         self.bar.apply_colors(colors)
-        self.pending.set_colors(colors)
-        self.all.set_colors(colors)
+        self.pending.setIcon(rail_icon(colors.orange, lightning=True))
+        self.all.setIcon(rail_icon(colors.ink))
+        self.overview_button.setIcon(overview_icon(colors.muted))
         self.batch_delegate.colors = colors
         self.list.renderer.colors = colors
         self.batches.viewport().update()
@@ -270,17 +307,32 @@ class Library(QObject):
         self.options.style().unpolish(self.options)
         self.options.style().polish(self.options)
 
-    def render(self, scope: int, selected: int | None, rows: dict[int, Row],
-               batches: dict[int, ReimbursementBatch]) -> list[int]:
-        same_scope = self.scope == scope
-        position = self.list.verticalScrollBar().value()
+    def _render_navigation(self, scope: int, rows: dict[int, Row],
+                           batches: dict[int, ReimbursementBatch]) -> int:
         self.scope = scope
-        self.pending.setChecked(scope == PENDING)
-        self.all.setChecked(scope == ALL)
-        self.pending.set_count(sum(r.pending for r in rows.values()))
-        self.all.set_count(len(rows))
+        self._layout_header()
+        self.all.setChecked(scope <= 0)
+        self.home_panel.setVisible(scope <= 0)
+        self.overview_button.setVisible(scope <= 0)
+        self.sum.setVisible(scope > 0)
+        if self.home.property("active") != (scope <= 0):
+            self.home.setProperty("active", scope <= 0)
+            self.home.style().unpolish(self.home)
+            self.home.style().polish(self.home)
+        pending_count = sum(r.pending for r in rows.values())
+        self.pending.setText(str(pending_count))
+        self.pending.setVisible(pending_count > 0)
+        self.pending.setToolTip(f"查看全部 {pending_count} 件待补齐物品")
+        self.pending.setAccessibleName(self.pending.toolTip())
 
         totals = Counter(row.item.batch_id for row in rows.values())
+        amounts: Counter[int] = Counter()
+        for row in rows.values():
+            amounts[row.item.batch_id] += row.item.total_amount_cents
+        by_status: Counter[ReimbursementStatus] = Counter()
+        for batch in batches.values():
+            by_status[batch.status] += amounts[batch.id]
+        self.overview.set_totals(Counter(b.status for b in batches.values()), by_status)
         ready = Counter(
             row.item.batch_id for row in rows.values()
             if not row.missing and not row.final_missing and not warehouse_pending(row)
@@ -290,14 +342,16 @@ class Library(QObject):
             for batch in reversed(list(batches.values())):
                 entry = QListWidgetItem(batch.name)
                 done, total = ready[batch.id], totals[batch.id]
-                entry.setToolTip(f"{batch.name} · {STATUS[batch.status]} · {done}/{total} 齐备")
+                entry.setToolTip(f"{batch.name} · {STATUS[batch.status]} · {done}/{total} 齐备"
+                                 f" · {money(amounts[batch.id])}")
+                entry.setData(Qt.ItemDataRole.AccessibleTextRole, entry.toolTip())
                 entry.setData(ROLE, batch.id)
                 entry.setData(STATS_ROLE, (done, total))
                 self.batches.addItem(entry)
                 if scope == batch.id:
                     self.batches.setCurrentItem(entry)
 
-        self.title.setText(batches[scope].name if scope > 0 else "全部物品" if scope == ALL else "待补齐")
+        self.title.setText(batches[scope].name if scope > 0 else "全部物品")
         self.title.setToolTip(self.title.text())
 
         self.options.setVisible(scope > 0)
@@ -306,21 +360,45 @@ class Library(QObject):
         self.export_button.setVisible(scope > 0)
         self.add_button.setVisible(bool(batches))
         self._can_create = scope > 0 and batches[scope].status == ReimbursementStatus.COLLECTING
+        self.export_button.setEnabled(bool(totals[scope]))
+        return pending_count
 
+    def render(self, scope: int, selected: int | None, rows: dict[int, Row],
+               batches: dict[int, ReimbursementBatch], completed_id: int | None = None) -> list[int]:
+        same_scope = self.scope == scope
+        position = self.list.verticalScrollBar().value()
+        pending_count = self._render_navigation(scope, rows, batches)
         query = self.search.text().strip().casefold()
         visible: list[int] = []
-        scoped: list[Row] = []
+        matched = pending_matches = total = 0
+        held_batch: int | None = None
         for item_id, row in sorted(rows.items(), key=lambda pair: (
                 -pair[1].item.batch_id, pair[1].item.sequence_number, pair[0])):
             item = row.item
             if scope > 0 and item.batch_id != scope:
                 continue
-            if scope == PENDING and not row.pending and item_id != selected:
+            if query and not any(query in (value or "").casefold() for value in (
+                    item.name, item.merchant, item.order_number, batches[item.batch_id].name)):
                 continue
-            scoped.append(row)
-            if not query or any(query in (value or "").casefold() for value in (
-                item.name, item.merchant, item.order_number, batches[item.batch_id].name)):
-                visible.append(item_id)
+            matched += 1
+            pending_matches += row.pending
+            held = item_id == selected == completed_id
+            if held:
+                held_batch = item.batch_id
+            if scope == PENDING and not row.pending:
+                if not held:
+                    continue
+            else:
+                total += item.total_amount_cents
+            visible.append(item_id)
+
+        if scope <= 0:
+            self.filters.set_results(matched, pending_matches, total,
+                                     pending=scope == PENDING, searching=bool(query))
+            if held_batch is not None and not pending_count:
+                self.filters.show_review(held_batch, batches[held_batch].name)
+            else:
+                self.filters.show_review(None)
 
         self.list.renderer.rows = rows
         self.list.renderer.cross_batch = {b.id: b.name for b in batches.values()} if scope <= 0 else {}
@@ -344,14 +422,12 @@ class Library(QObject):
                 if item_id == selected:
                     self.list.setCurrentItem(entry)
 
-        self.export_button.setEnabled(bool(scoped))
         if same_scope and self.list.currentItem():
             self.list.verticalScrollBar().setValue(position)
             self.list.scrollToItem(self.list.currentItem())
 
-        total = sum(r.item.total_amount_cents for r in scoped)
         self.sum.setText(money(total))
-        self.sum.setToolTip(("批次合计 " if scope > 0 else "合计 ") + money(total))
+        self.sum.setToolTip(("结果小计 " if query else "批次合计 ") + money(total))
         self.stack.setCurrentIndex(0 if visible else 1)
         if not visible:
             self.show_empty(scope, query, rows, batches)
@@ -365,24 +441,25 @@ class Library(QObject):
         layout.setSpacing(10)
         if query:
             layout.addWidget(label("无匹配物品", "section"))
-            layout.addWidget(label("试试其他关键词", "muted"))
+            clear = button("清空搜索", "ghostBtn")
+            clear.clicked.connect(self.search.clear)
+            layout.addWidget(clear, 0, Qt.AlignmentFlag.AlignLeft)
         elif not batches:
             layout.addWidget(label("从第一个报销批次开始", "section"))
             new = button("+ 新建批次", "primary")
             new.clicked.connect(self.add_batch.click)
             layout.addWidget(new, 0, Qt.AlignmentFlag.AlignLeft)
-        elif scope == PENDING:
-            layout.addWidget(label("全部已齐备", "okay"))
+        elif scope == PENDING and rows:
+            layout.addWidget(label("暂无待补齐物品", "okay"))
             for batch in batches.values():
                 items = [r.item for r in rows.values() if r.item.batch_id == batch.id]
-                if not items or (batch.id not in self.hold_batches and not any(
-                        i.status == ReimbursementStatus.COLLECTING for i in items)):
+                if not any(i.status == ReimbursementStatus.COLLECTING for i in items):
                     continue
                 total = sum(i.total_amount_cents for i in items)
                 info = label(f"{batch.name}    ·    {money(total)}", "section")
                 info.setWordWrap(True)
                 layout.addWidget(info)
-                export = button("导出", "primary")
+                export = button("核对导出", "primary")
                 export.clicked.connect(lambda _=False, bid=batch.id: self.export.emit(bid))
                 layout.addWidget(export, 0, Qt.AlignmentFlag.AlignLeft)
         else:

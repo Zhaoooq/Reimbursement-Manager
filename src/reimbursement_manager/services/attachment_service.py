@@ -340,6 +340,7 @@ class AttachmentService:
                         self._storage_path_service.get_attachment_trash_path(
                             attachment_id=attachment.id,
                             relative_path=attachment.relative_path,
+                            avoid_collision=True,
                         )
                     )
                     self._file_service.ensure_directory(trash_path.parent)
@@ -390,6 +391,7 @@ class AttachmentService:
                 trash_path = self._storage_path_service.get_attachment_trash_path(
                     attachment_id=attachment.id,
                     relative_path=attachment.relative_path,
+                    avoid_collision=True,
                 )
                 self._file_service.ensure_directory(trash_path.parent)
                 self._file_service.move_file(original_path, trash_path)

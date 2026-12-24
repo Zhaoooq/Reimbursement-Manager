@@ -81,7 +81,7 @@ def test_settings_dialog_removes_legacy_six_nav_shell_and_legacy_blue_tokens(
     try:
         nav_buttons = dialog.findChildren(SettingsNavButton)
         nav_texts = [btn.text() for btn in nav_buttons]
-        assert nav_texts == ["材料模板", "设置与备份", "数据概览"]
+        assert nav_texts == ["设置与备份", "材料模板"]
 
         all_text = " ".join(
             lbl.text() for lbl in dialog.findChildren(QLabel)
@@ -103,11 +103,11 @@ def test_settings_dialog_removes_legacy_six_nav_shell_and_legacy_blue_tokens(
             for legacy_hex in ("#007aff", "#1677ff", "#e6f4ff", "#0066d6"):
                 assert legacy_hex not in qss
 
-        # Legacy integer indices map cleanly into the 3 v3 sections
+        # Only settings and templates belong in this dialog.
         dialog.select_section(5)
         assert dialog.current_section == SECTION_SETTINGS
         dialog.select_section(0)
-        assert dialog.current_section == SECTION_OVERVIEW
+        assert dialog.current_section == SECTION_SETTINGS
         dialog.select_section(4)
         assert dialog.current_section == SECTION_TEMPLATES
 
@@ -289,15 +289,12 @@ def test_theme_sync_backup_and_overview_sections(
         trial_texts = [lbl.text() for lbl in dialog.findChildren(QLabel)]
         assert "独立试用版" in trial_texts
 
-        # 3. Data Overview section shows pure summary without legacy pending-item jump buttons
-        dialog.select_section(SECTION_OVERVIEW)
-        app.processEvents()
-        assert dialog._metric_values["batches"].text() == "1"
-        assert dialog._metric_values["collecting"].text() == "¥159.00"
-        assert dialog._metric_values["submitted"].text() == "¥0.00"
-        assert dialog._metric_values["reimbursed"].text() == "¥0.00"
-        overview_page = dialog._page_widgets[SECTION_OVERVIEW]
-        assert not overview_page.findChildren(QPushButton)
+        # 3. The summary belongs to the main list and uses the same theme.
+        assert SECTION_OVERVIEW not in dialog.nav_buttons
+        amounts = workbench.lib.overview.values
+        assert amounts[ReimbursementStatus.COLLECTING].text() == "¥159.00"
+        assert amounts[ReimbursementStatus.SUBMITTED].text() == "¥0.00"
+        assert amounts[ReimbursementStatus.REIMBURSED].text() == "¥0.00"
     finally:
         workbench._active_settings_dialog = None
         dialog.close()
@@ -360,7 +357,6 @@ def test_settings_gear_button_opens_v3_dialog_directly_without_menu(
         for expected_key, expected_label in (
             (SECTION_TEMPLATES, "材料模板"),
             (SECTION_SETTINGS, "设置与备份"),
-            (SECTION_OVERVIEW, "数据概览"),
         ):
             nav_btn = modal.nav_buttons[expected_key]
             assert nav_btn.text() == expected_label
@@ -374,9 +370,9 @@ def test_settings_gear_button_opens_v3_dialog_directly_without_menu(
     QTimer.singleShot(40, inspect_and_switch_sections)
     QTest.mouseClick(btn, Qt.MouseButton.LeftButton)
 
-    assert observed["title"] == "豹销 BaoGo · 设置与管理"
+    assert observed["title"] == "BaoGo · 设置与模板"
     assert observed["initial_section"] == SECTION_SETTINGS
-    assert observed["visited"] == [SECTION_TEMPLATES, SECTION_SETTINGS, SECTION_OVERVIEW]
+    assert observed["visited"] == [SECTION_TEMPLATES, SECTION_SETTINGS]
 
     # Explicit section jumps remain supported for programmatic callers
     explicit_sections: list[str] = []
@@ -389,9 +385,12 @@ def test_settings_gear_button_opens_v3_dialog_directly_without_menu(
 
     QTimer.singleShot(40, capture_explicit)
     workbench.manage(SECTION_TEMPLATES)
-    QTimer.singleShot(40, capture_explicit)
-    workbench.manage(SECTION_OVERVIEW)
-    assert explicit_sections == [SECTION_TEMPLATES, SECTION_OVERVIEW]
+    assert explicit_sections == [SECTION_TEMPLATES]
+    for command in (SECTION_OVERVIEW, 0):
+        workbench.lib.overview_button.setChecked(False)
+        workbench.switch(next(iter(workbench.batches)))
+        workbench.manage(command)
+        assert workbench.lib.overview.isVisible() and QApplication.activeModalWidget() is None
 
 
 def test_workbench_manage_entry_empty_templates_and_restore_validation(

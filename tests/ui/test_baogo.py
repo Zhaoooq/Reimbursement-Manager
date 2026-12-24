@@ -40,8 +40,10 @@ def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Workbenc
     settings, _ = initialize_runtime_database(tmp_path)
     database = DatabaseManager.from_sqlite_path(settings.database_path)
     services = WorkbenchService(database, settings)
-    services.batches.create_batch(name="实验元件")
+    batch = services.batches.create_batch(name="实验元件")
     w = Workbench(services, settings.paths.config_dir, lambda: None)
+    assert w.scope == ALL and w.lib.title.text() == "全部物品"
+    w.switch(batch.id)  # Existing creation and batch tests start in a concrete batch.
     w.resize(1366, 768)
     w.show()
     application.processEvents()
@@ -436,6 +438,115 @@ def test_continuous_entry_selection_validation_and_template(window: Workbench) -
     assert " " in w.editor.name.text() and not w.preview_sizes
 
 
+def test_all_items_badge_filters_search_and_validation(
+    window: Workbench, proofs: dict[int, dict[str, Path]],
+) -> None:
+    w, lib = window, window.lib
+    complete, pending = proofs
+    other = w.services.batches.create_batch(name="试制材料")
+    w.services.items.move_item(pending, other.id)
+    w.reload(w.scope)
+    lib.search.setText("采集")
+    w.editor.price.clear()
+    QTest.mouseClick(lib.pending, Qt.MouseButton.LeftButton)
+    assert w.scope > 0 and lib.search.text() == "采集"
+    assert w.current_id == complete and w.editor.error.text()
+    w.editor.price.setText("159.01")
+    jumps: list[int] = []
+    lib.scope_changed.connect(jumps.append)
+    QTest.mouseClick(lib.pending, Qt.MouseButton.LeftButton)
+    assert jumps == [PENDING] and lib.all.isChecked() and not lib.search.text()
+    assert w.current_id == pending and lib.list.count() == 1
+    assert lib.filters.pending.isChecked() and lib.filters.subtotal.text() == "待补小计  ¥18.00"
+    assert lib.overview.values[ReimbursementStatus.COLLECTING].text() == "¥177.01"
+    assert lib.pending.text() == "1" and lib.pending.isVisible()
+    assert lib.filters.all.text() == "全部  2" and lib.filters.pending.text() == "待补齐  1"
+    assert "试制材料" in lib.list.item(0).toolTip()
+    lib.search.setText("采集")
+    assert w.current_id is None and lib.pending.text() == "1"
+    assert lib.filters.pending.text() == "待补齐  0"
+    assert not lib.filters.review.isVisible()
+    assert lib.empty.widget().findChild(QPushButton).text() == "清空搜索"
+    lib.filters.all.click()
+    assert lib.search.text() == "采集" and w.current_id == complete
+    assert lib.filters.subtotal.text() == "结果小计  ¥159.01"
+    lib.filters.pending.click()
+    assert w.current_id is None and not lib.list.count()
+    lib.empty.widget().findChild(QPushButton).click()
+    assert w.current_id == pending
+    lib.all.click()
+    assert w.scope == ALL and lib.list.count() == 2
+    assert lib.filters.subtotal.text() == "合计  ¥177.01"
+    lib.batches.setCurrentRow(0)
+    assert w.scope == other.id and not lib.overview.isVisible() and not lib.filters.isVisible()
+    assert lib.export_button.isVisible() and lib.options.isVisible()
+    lib.pending.setFocus()
+    QTest.keyClick(lib.pending, Qt.Key.Key_Return)
+    assert w.scope == PENDING and lib.overview.isVisible()
+    lib.filters.all.click()
+    w.attach(pending, types(w)["invoice"], [proofs[pending]["invoice"]])
+    assert lib.filters.review.isVisible() and "试制材料" in lib.filters.ready_text.text()
+    assert lib.filters.subtotal.text() == "合计  ¥177.01"
+    lib.filters.pending.click()
+    assert not lib.list.count() and w.current_id is None
+
+
+def test_home_overview_persistence_and_compact_layout(window: Workbench) -> None:
+    w, lib = window, window.lib
+    bid = w.scope
+    create(w, "设备配件", "12345.67")
+    w.services.workflow.advance_batch(bid, ReimbursementStatus.SUBMITTED, allow_unready_submission=True)
+    w.reload(ALL)
+    w.resize(780, 490)
+    w.splitter.setSizes([170, 300, 306])
+    QApplication.processEvents()
+    assert not hasattr(lib.bar, "overview_button")
+    assert lib.overview.isVisible() and not lib.pending.isVisible()
+    assert lib.overview.values[ReimbursementStatus.SUBMITTED].text() == "¥12,345.67"
+    assert lib.overview.values[ReimbursementStatus.COLLECTING].text() == "¥0.00"
+    assert lib.list.height() > 200
+    assert lib.title.width() >= lib.title.fontMetrics().horizontalAdvance(lib.title.text())
+    assert lib.filters.pending.geometry().right() < lib.filters.subtotal.x()
+    assert lib.overview_button.geometry().right() < lib.header_frame.width()
+    w.batches[bid].status = ReimbursementStatus.ARCHIVED
+    w.render_rows()
+    assert lib.overview.archived.isVisible() and "¥12,345.67" in lib.overview.archived.text()
+    assert lib.overview.values[ReimbursementStatus.SUBMITTED].text() == "¥0.00"
+    lib.overview_button.click()
+    lib.theme.click()
+    assert w.dark and lib.filters.isVisible() and not lib.overview.isVisible()
+    w.switch(bid)
+    lib.all.click()
+    assert not lib.overview_button.isChecked()
+    w.switch(bid)
+    w.settings.setValue("scope", bid)  # An old saved batch must not override the new home.
+    w.close()
+    reopened = Workbench(w.services, w.services.settings.paths.config_dir, trial=True)
+    reopened.show()
+    try:
+        assert reopened.scope == ALL and reopened.dark and not reopened.lib.overview.isVisible()
+        reopened.lib.overview_button.click()
+        assert reopened.lib.overview.isVisible()
+    finally:
+        reopened.close()
+
+
+def test_pending_completion_leaves_list_on_row_change(
+    window: Workbench, proofs: dict[int, dict[str, Path]],
+) -> None:
+    w = window
+    _, second = proofs
+    third = create(w, "多项缺失", "0.01")
+    w.switch(PENDING)
+    assert w.lib.pending.text() == "2" and w.current_id == second
+    w.attach(second, types(w)["invoice"], [proofs[second]["invoice"]])
+    assert w.lib.list.count() == 2 and w.lib.pending.text() == "1"
+    assert w.lib.filters.subtotal.text() == "待补小计  ¥0.01"
+    assert not w.lib.filters.review.isVisible()
+    w.lib.list.setCurrentRow(1)
+    assert w.current_id == third and w.lib.list.count() == 1 and not w.undo_record
+
+
 def test_pending_undo_export_and_optional_submission(
     window: Workbench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -452,15 +563,40 @@ def test_pending_undo_export_and_optional_submission(
     sizes = w.splitter.sizes()
     w.attach(key, kinds["payment_screenshot"], [payment])
     assert w.current_id == key and w.lib.list.count() == 1 and not w.rows[key].pending
-    assert "同名模块" in w.message.text() and "0" in w.lib.pending.text()
+    assert "同名模块" in w.message.text() and not w.lib.pending.isVisible()
+    assert w.lib.filters.pending.text() == "待补齐  0"
+    assert w.lib.filters.subtotal.text() == "待补小计  ¥0.00"
+    assert w.lib.filters.review.isVisible() and "实验元件" in w.lib.filters.ready_text.text()
+    assert s.items.get_item(key).status == ReimbursementStatus.COLLECTING
     assert len(s.attachments.list_attachments(key)) == 5
+    checks: list[str] = []
+
+    def cancel_review() -> None:
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, QDialog):
+            checks.append(dialog.windowTitle())
+            dialog.reject()
+
+    QTimer.singleShot(0, cancel_review)
+    w.lib.filters.review_button.click()
+    assert checks == ["核对批次导出"] and w.undo_record is not None
     w.undo_button.click()
-    assert "1" in w.lib.pending.text() and w.rows[key].pending
+    assert w.lib.pending.isVisible() and w.lib.pending.text() == "1" and w.rows[key].pending
+    assert w.lib.filters.subtotal.text() == "待补小计  ¥79.50"
+    assert not w.lib.filters.review.isVisible()
     assert len(s.attachments.list_attachments(key)) == 3
     assert s.items.get_item(key).payment_merge_plan is None
     assert w.splitter.sizes() == sizes
+    # A second undo can reuse both SQLite IDs. The first pair must stay in Trash.
+    trash = s.settings.archive_root / ".trash"
+    originals = {path: path.read_bytes() for path in trash.rglob("*.png")}
+    assert len(originals) == 2
+    w.attach(key, kinds["payment_screenshot"], [png(tmp_path, "cyan")])
+    w.undo()
+    assert w.rows[key].pending and len(list(trash.rglob("*.png"))) == 4
+    assert all(path.read_bytes() == data for path, data in originals.items())
     w.attach(key, kinds["payment_screenshot"], [payment])
-    w.lib.pending.click()
+    w.finish.click()
     assert not w.lib.list.count()
     assert "实验元件" in w.lib.empty.widget().findChildren(type(w.message))[1].text()
     seen = []
@@ -474,7 +610,7 @@ def test_pending_undo_export_and_optional_submission(
 
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path / "zip"))
     QTimer.singleShot(0, accept)
-    w.commands.export(bid)
+    w.lib.empty.widget().findChild(QPushButton).click()
     assert seen == [False]
     archive = next((tmp_path / "zip").glob("*.zip"))
     with ZipFile(archive) as bundle:

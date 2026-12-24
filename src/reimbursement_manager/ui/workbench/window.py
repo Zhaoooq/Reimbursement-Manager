@@ -6,10 +6,10 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QSettings, QSignalBlocker, Qt, QThreadPool, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QObject, QSettings, Qt, QThreadPool, QTimer
 from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMainWindow,
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMainWindow,
     QMessageBox, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTextEdit, QVBoxLayout,
     QWidget,
 )
@@ -24,7 +24,6 @@ from reimbursement_manager.ui.workbench.library import ALL, PENDING, Library
 from reimbursement_manager.ui.workbench.listing import Colors, NIGHT, STATUS, style
 from reimbursement_manager.ui.workbench.materials import Materials
 from reimbursement_manager.ui.workbench.media import ProofView
-from reimbursement_manager.ui.workbench.overview_dialog import OverviewDialog
 from reimbursement_manager.ui.workbench.settings_dialog import (
     SECTION_OVERVIEW, SECTION_SETTINGS, SettingsDialog,
 )
@@ -48,12 +47,13 @@ class Workbench(QMainWindow):
         self._update_context = update_context
         self._trial = trial
         self._active_settings_dialog: SettingsDialog | None = None
-        self._active_overview_dialog: OverviewDialog | None = None
         self.settings = QSettings(str(config_dir / "baogo.ini"), QSettings.Format.IniFormat)
         self.setWindowTitle("BaoGo")
         self.setAcceptDrops(True)
         self.scope = ALL
         self.current_id: int | None = None
+        self.completed_id: int | None = None
+        self._search = ""
         self.creating = False
         self.undo_record: ImportResult | None = None
         self.rows: dict[int, Row] = {}
@@ -91,7 +91,8 @@ class Workbench(QMainWindow):
         self.dark = self.settings.value("dark", False, type=bool)
         self.apply_style()
         self.bind_signals()
-        self.reload(int(self.settings.value("scope", -2)))
+        self.lib.overview_button.setChecked(self.settings.value("overviewExpanded", True, type=bool))
+        self.reload(ALL)
         self.lib.list.setFocus()
         self.watch = QTimer(self)
         self.watch.timeout.connect(lambda: self.run(self.check_files))
@@ -185,8 +186,6 @@ class Workbench(QMainWindow):
         self.settings.setValue("dark", self.dark)
         if self._active_settings_dialog is not None and self._active_settings_dialog.dark != dark:
             self._active_settings_dialog.apply_theme(dark)
-        if self._active_overview_dialog is not None and self._active_overview_dialog.dark != dark:
-            self._active_overview_dialog.apply_theme(dark)
 
     def toggle_theme(self) -> None:
         self.set_dark(not self.dark)
@@ -195,7 +194,10 @@ class Workbench(QMainWindow):
         self.lib.scope_changed.connect(self.switch)
         self.lib.selected.connect(self.choose)
         self.lib.search.textChanged.connect(self.filter)
-        self.lib.overview_button.clicked.connect(self.open_overview)
+        self.lib.filter_requested.connect(lambda scope: self.switch(scope, keep_search=True))
+        self.lib.overview_button.toggled.connect(
+            lambda expanded: self.settings.setValue("overviewExpanded", expanded)
+        )
         self.lib.theme.clicked.connect(self.toggle_theme)
         self.lib.create_requested.connect(lambda: self.begin())
         self.lib.import_pdf_requested.connect(lambda: self.run(self.choose_pdf))
@@ -263,14 +265,14 @@ class Workbench(QMainWindow):
         self.scope = scope if scope in (ALL, PENDING) or scope in self.batches else next(
             reversed(self.batches), ALL)
         self.current_id = selected if selected in self.rows else None
-        with QSignalBlocker(self.lib.search):
-            self.lib.search.clear()
+        self._set_search("")
         self.rebuild()
 
     def render_rows(self) -> list[int]:
-        return self.lib.render(self.scope, self.current_id, self.rows, self.batches)
+        return self.lib.render(self.scope, self.current_id, self.rows, self.batches, self.completed_id)
 
     def rebuild(self) -> None:
+        self.completed_id = None
         visible = self.render_rows()
         if self.current_id not in visible:
             self.current_id = next(iter(visible), None)
@@ -338,15 +340,16 @@ class Workbench(QMainWindow):
         finally:
             self.busy = False
 
-    def switch(self, scope: int) -> None:
+    def switch(self, scope: int, *, keep_search: bool = False) -> bool:
         if not self.flush():
             self.render_rows()
-            return
+            return False
         self.scope = scope
-        self.current_id = None
-        with QSignalBlocker(self.lib.search):
-            self.lib.search.clear()
+        if not keep_search:
+            self.current_id = None
+            self._set_search("")
         self.rebuild()
+        return True
 
     def choose(self, item_id: int) -> None:
         if item_id == self.current_id:
@@ -355,15 +358,24 @@ class Workbench(QMainWindow):
             self.render_rows()
             return
         self.current_id = item_id
+        self.completed_id = None
         self.bind_current()
         self.render_rows()
 
+    def _set_search(self, text: str) -> None:
+        # Let QLineEdit receive its own textChanged signal to update the clear button.
+        self._search = text
+        if self.lib.search.text() != text:
+            self.lib.search.setText(text)
+
     def filter(self, query: str) -> None:
+        if query == self._search:
+            return
         if not self.flush():
-            with QSignalBlocker(self.lib.search):
-                self.lib.search.clear()
+            self._set_search(self._search)
             self.render_rows()
             return
+        self._set_search(query)
         self.rebuild()
 
     def begin(self, invoice: Path | None = None) -> None:
@@ -374,8 +386,7 @@ class Workbench(QMainWindow):
         self.creating = True
         self.feedback.hide()
         self.undo_record = None
-        with QSignalBlocker(self.lib.search):
-            self.lib.search.clear()
+        self._set_search("")
         self.render_rows()
         self.pages.setCurrentWidget(self.scroll)
         self.materials.hide()
@@ -397,18 +408,26 @@ class Workbench(QMainWindow):
         self.editor.dirty = False
         self.rebuild()
 
+    def _track_completion(self, row: Row) -> None:
+        """Hold only the current item when it actually leaves the pending set."""
+        if self.scope > 0 or row.item.id != self.current_id:
+            return
+        old = self.rows.get(row.item.id)
+        if row.pending:
+            self.completed_id = None
+        elif old and old.pending:
+            self.completed_id = row.item.id
+
     def refresh_item(self, item_id: int, preferred: int | None = None) -> None:
         item = self.services.items.get_item(item_id)
         row = self.services.row(item)
+        self._track_completion(row)
         self.rows[item_id] = row
-        if self.scope == PENDING and not row.pending:
-            self.lib.hold_batches.add(item.batch_id)
         if self.current_id == item_id and self.lib.search.text():
             query = self.lib.search.text().strip().casefold()
             if not any(query in (text or "").casefold() for text in (
                     item.name, item.merchant, item.order_number, item.batch.name)):
-                with QSignalBlocker(self.lib.search):
-                    self.lib.search.clear()
+                self._set_search("")
         self.render_rows()
         if self.current_id == item_id:
             self.materials.show()
@@ -529,8 +548,7 @@ class Workbench(QMainWindow):
         elif event.matches(QKeySequence.StandardKey.Save):
             self.flush(explicit=True)
         elif event.matches(QKeySequence.StandardKey.Find):
-            if self.flush():
-                self.switch(ALL)
+            if self.switch(ALL):
                 self.lib.search.setFocus()
         elif event.matches(QKeySequence.StandardKey.New) and self.lib.can_create:
             self.begin()
@@ -551,9 +569,12 @@ class Workbench(QMainWindow):
     def _sync_templates_from_settings(self) -> None:
         """Immediately reflect template additions/edits/deletions in the workbench."""
         self.templates = self.services.templates.list_templates()
-        self.rows = self.services.list_rows()
-        if self.current_id not in self.rows:
+        rows = self.services.list_rows()
+        if self.current_id in rows:
+            self._track_completion(rows[self.current_id])
+        else:
             self.current_id = None
+        self.rows = rows
         self.render_rows()
         if self.current_id is not None and not self.creating:
             item = self.services.items.get_item(self.current_id)
@@ -565,32 +586,11 @@ class Workbench(QMainWindow):
             self.materials.show()
             self.materials.bind(item, row)
 
-    def create_overview_dialog(self) -> OverviewDialog:
-        """Create a standalone single-page Data Overview modal bound to this workbench."""
-        dialog = OverviewDialog(
-            self.services,
-            dark=self.dark,
-            parent=self,
-        )
-        dialog.batch_selected.connect(self._jump_to_batch)
-        return dialog
-
-    def _jump_to_batch(self, batch_id: int) -> None:
-        if batch_id not in self.batches:
-            self.reload(batch_id)
-            return
-        self.switch(batch_id)
-
     def open_overview(self) -> None:
-        if not self.flush():
-            return
-        dialog = self.create_overview_dialog()
-        self._active_overview_dialog = dialog
-        try:
-            dialog.exec()
-        finally:
-            self._active_overview_dialog = None
-            dialog.deleteLater()
+        """Route legacy overview commands to the home page without opening a dialog."""
+        if self.switch(ALL):
+            self.lib.overview_button.setChecked(True)
+            self.lib.overview_button.setFocus()
 
     def create_settings_dialog(self, page: int | str = SECTION_SETTINGS) -> SettingsDialog:
         """Create a themed v3 Settings & Templates modal bound to this workbench."""
@@ -629,7 +629,6 @@ class Workbench(QMainWindow):
             event.ignore()
             return
         self.settings.setValue("columns", self.preview_sizes or self.splitter.sizes())
-        self.settings.setValue("scope", self.scope)
         self.settings.sync()
         self.watch.stop()
         self.pool.clear()

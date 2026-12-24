@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from reimbursement_manager.ui.workbench.chrome import (
-    Colors, IconButton, gear_icon, overview_icon, search_icon, theme_icon, titlebar_logo_pixmap,
+    Colors, IconButton, gear_icon, search_icon, theme_icon, titlebar_logo_pixmap,
 )
 
 
@@ -111,7 +111,7 @@ class TitleBar(QFrame):
         self.search.setMinimumWidth(140)
         self.search.setMaximumWidth(360)
         self.search.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.search.setPlaceholderText("搜索…")
+        self.search.setPlaceholderText("搜索物品或批次")
         self.search.setToolTip("按名称、商家、订单号或批次搜索 · Ctrl+F 搜全部")
         self._search_action = QAction(self.search)
         self.search.addAction(self._search_action, QLineEdit.ActionPosition.LeadingPosition)
@@ -124,12 +124,9 @@ class TitleBar(QFrame):
         tools = QHBoxLayout(self.tools)
         tools.setContentsMargins(0, 0, 0, 0)
         tools.setSpacing(0)
-        self.overview_button = IconButton("数据概览", "数据概览")
         self.theme = IconButton()
         self.settings_btn = IconButton("设置与模板", "设置与模板")
         tools.addStretch()
-        tools.addWidget(self.overview_button)
-        tools.addSpacing(6)
         tools.addWidget(self.theme)
         tools.addSpacing(6)
         tools.addWidget(self.settings_btn)
@@ -181,7 +178,7 @@ class TitleBar(QFrame):
     def control_at(self, point: QPoint) -> QWidget | None:
         """Include the search field's clear button and other child controls."""
         for control in (
-            self.search, self.overview_button, self.theme, self.settings_btn, *self.buttons
+            self.search, self.theme, self.settings_btn, *self.buttons
         ):
             if QRect(control.mapTo(self, QPoint()), control.size()).contains(point):
                 return control
@@ -197,7 +194,6 @@ class TitleBar(QFrame):
             )
         )
         self._search_action.setIcon(search_icon(colors.subtle))
-        self.overview_button.setIcon(overview_icon(colors.muted))
         self.theme.setIcon(theme_icon(colors.dark, colors.muted))
         self.theme.setToolTip("切换浅色外观" if colors.dark else "切换深色外观")
         self.theme.setAccessibleName("切换浅色" if colors.dark else "切换深色")

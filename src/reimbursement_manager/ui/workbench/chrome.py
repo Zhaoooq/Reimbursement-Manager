@@ -202,6 +202,15 @@ def draw_lightning(p: QPainter, rect: QRectF, color: str) -> None:
     p.restore()
 
 
+def rail_icon(color: str, *, lightning: bool = False) -> QIcon:
+    size = 12 if lightning else 15
+    pm, painter = _scaled_canvas(size, size)
+    draw = draw_lightning if lightning else draw_grid
+    draw(painter, QRectF(0, 0, size, size), color)
+    painter.end()
+    return QIcon(pm)
+
+
 def draw_grid(p: QPainter, rect: QRectF, color: str) -> None:
     p.save()
     p.translate(rect.topLeft())
@@ -571,98 +580,6 @@ class IconButton(QPushButton):
             self.setToolTip(tooltip)
         if accessible or tooltip:
             self.setAccessibleName(accessible or tooltip)
-
-
-class NavItemButton(QPushButton):
-    """Left-rail primary navigation item with custom icon, floating white card, and right badge."""
-
-    def __init__(self, title: str, icon_kind: str, *, warn_pill: bool = False) -> None:
-        super().__init__(title)
-        self._title = title
-        self._icon_kind = icon_kind
-        self._warn_pill = warn_pill
-        self._count = 0
-        self._colors = Colors()
-        self.setCheckable(True)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(34)
-        self.setObjectName("railNav")
-
-    def set_colors(self, colors: Colors) -> None:
-        self._colors = colors
-        self.update()
-
-    def set_count(self, count: int) -> None:
-        self._count = count
-        self.setText(f"{self._title} {count}")
-        self.update()
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        c = self._colors
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        checked = self.isChecked()
-        hovered = self.underMouse()
-
-        if checked:
-            if not c.dark:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(15, 23, 42, 13))
-                p.drawRoundedRect(rect.translated(0, 1.0), 8.0, 8.0)
-            p.setPen(QPen(QColor(c.line), 1.0))
-            p.setBrush(QColor(c.card))
-            p.drawRoundedRect(rect, 8.0, 8.0)
-        elif hovered:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(c.hover))
-            p.drawRoundedRect(rect, 8.0, 8.0)
-
-        icon_rect = QRectF(10.0, (self.height() - 14.0) / 2.0, 14.0, 14.0)
-        if self._icon_kind == "lightning":
-            draw_lightning(p, icon_rect, c.orange)
-        else:
-            draw_grid(p, icon_rect, c.ink if checked else c.muted)
-
-        right_edge = self.width() - 10
-        if self._warn_pill:
-            if self._count > 0:
-                badge_text = str(self._count)
-                bf = QFont(self.font())
-                bf.setPixelSize(11)
-                bf.setWeight(QFont.Weight.DemiBold)
-                p.setFont(bf)
-                tw = QFontMetrics(bf).horizontalAdvance(badge_text)
-                bw = max(22, tw + 13)
-                bh = 19
-                bx = right_edge - bw
-                by = (self.height() - bh) / 2.0
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(c.orange))
-                p.drawRoundedRect(QRectF(bx, by, bw, bh), bh / 2.0, bh / 2.0)
-                p.setPen(QColor("#ffffff"))
-                p.drawText(QRectF(bx, by, bw, bh), Qt.AlignmentFlag.AlignCenter, badge_text)
-                right_edge = int(bx) - 6
-        else:
-            count_text = str(self._count)
-            cf = QFont(self.font())
-            cf.setPixelSize(11)
-            cf.setWeight(QFont.Weight.DemiBold)
-            p.setFont(cf)
-            cw = QFontMetrics(cf).horizontalAdvance(count_text)
-            p.setPen(QColor(c.subtle))
-            p.drawText(QRect(right_edge - cw, 0, cw, self.height()),
-                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, count_text)
-            right_edge -= cw + 6
-
-        tf = QFont(self.font())
-        tf.setPixelSize(13)
-        tf.setWeight(QFont.Weight.DemiBold if checked else QFont.Weight.Medium)
-        p.setFont(tf)
-        p.setPen(QColor(c.ink if checked or hovered else c.muted))
-        text_rect = QRect(32, 0, max(0, right_edge - 32), self.height())
-        p.drawText(text_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._title)
-        p.end()
 
 
 class FlatComboBox(QComboBox):
