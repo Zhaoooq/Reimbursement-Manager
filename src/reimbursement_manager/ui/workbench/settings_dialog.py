@@ -69,8 +69,8 @@ from reimbursement_manager.ui.workbench.chrome import (
     brand_logo_pixmap,
     draw_layers,
     draw_sliders,
-    titlebar_logo_pixmap,
 )
+from reimbursement_manager.ui.workbench.dialog_title import DialogTitleBar
 from reimbursement_manager.updater import UPDATE_FLAG
 from reimbursement_manager.version import __version__
 
@@ -174,11 +174,6 @@ def settings_dialog_style(c: Colors) -> str:
         background:{seg_bg};
         border:1px solid {c.line};
         border-radius:8px;
-    }}
-    QLabel#railBrand {{
-        font-size:{c.px(13)}px;
-        font-weight:700;
-        color:{c.ink};
     }}
     QLabel#railVersion {{
         font-size:{c.px(11)}px;
@@ -546,7 +541,10 @@ def _center_on_parent(dialog: QDialog, parent: QWidget | None) -> None:
     h = dialog.height()
     x = max(bounds.left() + 8, min(center.x() - w // 2, bounds.right() - w - 8))
     y = max(bounds.top() + 8, min(center.y() - h // 2, bounds.bottom() - h - 8))
-    dialog.move(QPoint(x, y))
+    if QApplication.platformName() == "windows":
+        dialog.setGeometry(x, y, w, h)
+    else:
+        dialog.move(QPoint(x, y))
 
 
 def _repolish(widget: QWidget) -> None:
@@ -718,12 +716,10 @@ class NewMaterialTypeV3Dialog(QDialog):
         body = QFrame()
         body.setObjectName("dialogBody")
         body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(22, 20, 22, 16)
+        body_layout.setContentsMargins(22, 2, 22, 16)
         body_layout.setSpacing(12)
 
-        title = QLabel("新增材料类型")
-        title.setObjectName("dialogTitle")
-        body_layout.addWidget(title)
+        DialogTitleBar(self, colors, inset=22)
 
         hint = QLabel("创建后可在所有报销模板中重复选用。")
         hint.setObjectName("dialogHint")
@@ -826,19 +822,14 @@ class TemplateEditorV3Dialog(QDialog):
         body = QFrame()
         body.setObjectName("dialogBody")
         body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(24, 18, 24, 12)
+        body_layout.setContentsMargins(24, 2, 24, 12)
         body_layout.setSpacing(10)
 
-        header = QVBoxLayout()
-        header.setSpacing(3)
-        title = QLabel("编辑模板" if is_edit else "新建模板")
-        title.setObjectName("dialogTitle")
-        header.addWidget(title)
+        DialogTitleBar(self, colors, inset=24)
         hint = QLabel("保存后，使用此模板的物品将同步更新材料清单。")
         hint.setObjectName("dialogHint")
         hint.setWordWrap(True)
-        header.addWidget(hint)
-        body_layout.addLayout(header)
+        body_layout.addWidget(hint)
 
         name_lbl = QLabel("模板名称 *")
         name_lbl.setObjectName("fieldLabel")
@@ -1082,7 +1073,7 @@ class SettingsDialog(QDialog):
         self.changed = False
 
         self.setObjectName("settingsDialog")
-        self.setWindowTitle("BaoGo · 设置与模板")
+        self.setWindowTitle("设置与模板")
         self.setMinimumSize(680, 460)
         self.resize(840, 620)
 
@@ -1098,17 +1089,7 @@ class SettingsDialog(QDialog):
         rail_layout.setContentsMargins(12, 18, 12, 14)
         rail_layout.setSpacing(4)
 
-        brand_row = QHBoxLayout()
-        brand_row.setContentsMargins(6, 0, 6, 12)
-        brand_row.setSpacing(8)
-        self.brand_logo = QLabel()
-        self.brand_logo.setFixedSize(20, 20)
-        brand_title = QLabel("设置与模板")
-        brand_title.setObjectName("railBrand")
-        brand_row.addWidget(self.brand_logo)
-        brand_row.addWidget(brand_title)
-        brand_row.addStretch()
-        rail_layout.addLayout(brand_row)
+        self.caption = DialogTitleBar(self, self._colors, inset=20)
 
         self.nav_buttons: dict[str, SettingsNavButton] = {}
         for key, title, icon_kind in (
@@ -1168,9 +1149,7 @@ class SettingsDialog(QDialog):
         self._colors = Colors.themed(dark, self.font_size)
         self.setStyleSheet(settings_dialog_style(self._colors))
         dpr = max(2.0, self.devicePixelRatioF())
-        self.brand_logo.setPixmap(
-            titlebar_logo_pixmap(20, dark=dark, bg_cut=self._colors.rail, dpr=dpr)
-        )
+        self.caption.apply_colors(self._colors)
         self.about_logo.setPixmap(brand_logo_pixmap(36, dark=dark, dpr=dpr))
         for btn in self.nav_buttons.values():
             btn.set_colors(self._colors)

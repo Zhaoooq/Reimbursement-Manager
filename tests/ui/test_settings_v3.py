@@ -370,7 +370,7 @@ def test_settings_gear_button_opens_v3_dialog_directly_without_menu(
     QTimer.singleShot(40, inspect_and_switch_sections)
     QTest.mouseClick(btn, Qt.MouseButton.LeftButton)
 
-    assert observed["title"] == "BaoGo · 设置与模板"
+    assert observed["title"] == "设置与模板"
     assert observed["initial_section"] == SECTION_SETTINGS
     assert observed["visited"] == [SECTION_TEMPLATES, SECTION_SETTINGS]
 

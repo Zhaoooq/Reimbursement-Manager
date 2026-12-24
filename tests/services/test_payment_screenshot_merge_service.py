@@ -161,8 +161,12 @@ def test_generation_requires_both_source_screenshots(
         path=write_image(tmp_path / "present.png", width=2, height=2, color="blue"),
     )
 
+    service = PaymentScreenshotMergeService(database, storage)
+    partial = service.get_inputs(item_id, allow_incomplete=True)
+    assert bool(partial.orders) == (present_code == "order_screenshot")
+    assert bool(partial.payments) == (present_code == "payment_screenshot")
     with pytest.raises(expected_error):
-        PaymentScreenshotMergeService(database, storage).generate(item_id)
+        service.generate(item_id)
 
 
 def test_generation_stacks_all_orders_in_upload_order(

@@ -37,9 +37,11 @@ class ImageMergeService:
 
     @staticmethod
     def render_columns(
-        orders: Sequence[Path], payments: Sequence[Path], preview_size: QSize | None = None
+        orders: Sequence[Path], payments: Sequence[Path], preview_size: QSize | None = None,
+        *, allow_partial_preview: bool = False,
     ) -> QImage:
-        if not orders or not payments:
+        partial = allow_partial_preview and preview_size is not None and bool(orders or payments)
+        if (not orders or not payments) and not partial:
             raise ImageMergeError("每组至少需要一张订单截图和一张支付截图。")
         columns = (orders, payments)
         widths: list[int] = []
@@ -58,6 +60,10 @@ class ImageMergeService:
         width, height = sum(widths), max(heights)
         if max(width, height) > 32767 or width * height > 64_000_000:
             raise ImageMergeError("本组拼图尺寸过大，请拆分为较小的组。")
+        if partial and not all(widths):
+            # Leave a blank column for the editor's missing-side placeholder.
+            widths = [width, width]
+            width *= 2
         scale = min(1.0, preview_size.width() / width, preview_size.height() / height) if preview_size else 1.0
 
         merged = QImage(max(1, round(width * scale)), max(1, round(height * scale)), QImage.Format.Format_ARGB32)

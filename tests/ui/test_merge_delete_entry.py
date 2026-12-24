@@ -8,7 +8,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QColor, QImage
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -102,14 +102,15 @@ def test_multi_image_entry_previews_reorders_and_restores_groups(tmp_path: Path,
         def configure(dialog: PaymentMergeDialog) -> int:
             assert dialog.selected_groups() == [inputs.combined_group()]
             dialog.pair()
-            first, second = [columns[1] for columns in dialog.columns]
-            first.setCurrentRow(0)
-            first.move_current(second, 1)
-            second.setCurrentRow(0)
-            second.move_current(first, 0)
-            assert first.keys() == (inputs.payments[1].sha256,)
-            QTimer.singleShot(0, lambda: app.activeModalWidget().close())
-            dialog._preview(1)
+            dialog.move(inputs.payments[0].sha256, 1)
+            assert not dialog.generate_button.isEnabled()
+            dialog.move(inputs.payments[1].sha256, 0)
+            assert dialog.selected_groups()[0].payments == (inputs.payments[1].sha256,)
+            loop = QEventLoop()
+            dialog.preview.rendered.connect(loop.quit)
+            QTimer.singleShot(3000, loop, loop.quit)
+            loop.exec()
+            assert not dialog.preview.image.isNull()
             dialog.generate_button.click()
             return dialog.result()
         monkeypatch.setattr(PaymentMergeDialog, "exec", configure)

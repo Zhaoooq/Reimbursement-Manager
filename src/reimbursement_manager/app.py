@@ -25,6 +25,7 @@ from reimbursement_manager.ui.single_instance import (
 )
 from reimbursement_manager.ui.ui_trace import install_trace
 from reimbursement_manager.ui.workbench.window import Workbench
+from reimbursement_manager.ui.workbench.dialog_title import install_standard_titles
 from reimbursement_manager.services.workbench_service import WorkbenchService
 from reimbursement_manager.ui.theme import _install_chinese_translations
 from reimbursement_manager.ui.windows.update_dialog import UpdateContext
@@ -133,6 +134,7 @@ def main(
         return updater.run_from_command_line(arguments)
 
     application = QApplication.instance() or QApplication([])
+    install_standard_titles(application)
     if trial:
         application.setApplicationName("BaoGo")
         application.setApplicationDisplayName("BaoGo")
@@ -143,7 +145,7 @@ def main(
             return _run_window(application, watcher, project_root, frozen, run_event_loop, trial)
     except InstanceStartupError as error:
         logger.exception("Single-instance startup failed")
-        QMessageBox.critical(None, "无法启动 BaoGo" if trial else "无法启动报销材料管理器", str(error))
+        QMessageBox.critical(None, "无法启动", str(error))
         return 1
 
 

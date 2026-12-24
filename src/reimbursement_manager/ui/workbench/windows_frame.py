@@ -4,11 +4,15 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 import sys
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QWidget
 
 from reimbursement_manager.ui.workbench.title_bar import TitleBar
+
+if TYPE_CHECKING:
+    from reimbursement_manager.ui.workbench.dialog_title import DialogTitleBar
 
 WM_NCCALCSIZE = 0x0083
 WM_NCHITTEST = 0x0084
@@ -55,22 +59,22 @@ def _client_point(hwnd: wintypes.HWND, param: int) -> wintypes.POINT:
     return point
 
 
-def hit_test(bar: TitleBar, point: QPoint, maximized: bool) -> int | None:
+def hit_test(bar: TitleBar | DialogTitleBar, point: QPoint, maximized: bool) -> int | None:
     if not bar.rect().contains(point):
         return None  # System-managed side/bottom borders or the workbench body.
-    if not maximized and point.y() < 5:
+    if not maximized and point.y() < 5 and bar.window().minimumHeight() != bar.window().maximumHeight():
         if point.x() < 8:
             return HTTOPLEFT
         if point.x() >= bar.width() - 8:
             return HTTOPRIGHT
         return HTTOP
     control = bar.control_at(point)
-    if control is bar.maximize:
+    if isinstance(bar, TitleBar) and control is bar.maximize:
         return HTMAXBUTTON  # Windows 11 Snap Layouts.
     return HTCLIENT if control else HTCAPTION
 
 
-def handle_message(bar: TitleBar, address: int) -> int | None:
+def handle_message(bar: TitleBar | DialogTitleBar, address: int) -> int | None:
     msg = wintypes.MSG.from_address(address)
     if msg.message not in (WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCMOUSEMOVE,
                             WM_NCMOUSELEAVE, WM_MOUSEMOVE):
@@ -89,6 +93,8 @@ def handle_message(bar: TitleBar, address: int) -> int | None:
         scale = bar.devicePixelRatioF()
         local = QPoint(int(point.x // scale), int(point.y // scale))
         return hit_test(bar, local, bool(user32.IsZoomed(hwnd)))
+    if not isinstance(bar, TitleBar):
+        return None
     if msg.message in (WM_NCMOUSEMOVE, WM_NCMOUSELEAVE, WM_MOUSEMOVE):
         hovered = msg.message == WM_NCMOUSEMOVE and msg.wParam == HTMAXBUTTON
         if bar.maximize.native_hover != hovered:

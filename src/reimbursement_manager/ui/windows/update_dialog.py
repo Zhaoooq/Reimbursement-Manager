@@ -36,6 +36,7 @@ from reimbursement_manager.services.update_service import (
     UpdateInfo,
     UpdateService,
 )
+from reimbursement_manager.ui.workbench.dialog_title import DialogTitleBar
 from reimbursement_manager.updater import UPDATE_FLAG
 
 
@@ -138,15 +139,13 @@ class UpdateDialog(QDialog):
 
     def _build_ui(self) -> None:
         self.setObjectName("standardDialog")
-        self.setWindowTitle("发现新版本")
+        self.setWindowTitle(f"新版本 v{self._info.version}")
         self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 20)
+        layout.setContentsMargins(24, 4, 24, 20)
         layout.setSpacing(16)
 
-        title = QLabel(f"新版本 v{self._info.version}")
-        title.setObjectName("dialogTitle")
-        layout.addWidget(title)
+        DialogTitleBar(self, inset=24)
 
         summary = f"当前版本 v{self._current_version}"
         if self._info.size:
@@ -198,11 +197,17 @@ class UpdateDialog(QDialog):
         center = owner.frameGeometry().center()
         screen = QApplication.screenAt(center) or owner.screen()
         bounds = screen.availableGeometry()
-        frame = self.frameGeometry()
+        # Immediately after open(), QWidget may still count the old Windows
+        # caption. The resizable client area already includes our title.
+        integrated = QApplication.platformName() == "windows"
+        frame = self.geometry() if integrated else self.frameGeometry()
         frame.moveCenter(center)
         x = max(bounds.left(), min(frame.left(), bounds.right() - frame.width() + 1))
         y = max(bounds.top(), min(frame.top(), bounds.bottom() - frame.height() + 1))
-        self.move(QPoint(x, y))
+        if integrated:
+            self.setGeometry(x, y, frame.width(), frame.height())
+        else:
+            self.move(QPoint(x, y))
 
     def _start_download(self) -> None:
         self.update_button.setEnabled(False)

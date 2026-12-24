@@ -77,6 +77,7 @@ from reimbursement_manager.services.restore_service import (
 )
 from reimbursement_manager.ui.icons import NAVIGATION_ICON_NAMES, navigation_icon
 from reimbursement_manager.ui.theme import IOS_LIGHT_TOKENS, apply_light_theme
+from reimbursement_manager.ui.workbench.dialog_title import DialogTitleBar
 
 from reimbursement_manager.services import (
     AttachmentNotFoundError,
@@ -597,11 +598,9 @@ def _configure_dialog(dialog: QDialog, title: str, *, minimum_width: int = 500) 
     dialog.setMinimumWidth(minimum_width)
 
     outer = QVBoxLayout(dialog)
-    outer.setContentsMargins(20, 20, 20, 16)
+    outer.setContentsMargins(20, 4, 20, 16)
     outer.setSpacing(12)
-    heading = QLabel(title)
-    heading.setObjectName("dialogTitle")
-    outer.addWidget(heading)
+    DialogTitleBar(dialog, inset=20)
 
     scroll = QScrollArea()
     scroll.setObjectName("dialogBodyScroll")
@@ -3559,9 +3558,12 @@ class MainWindow(QMainWindow):
                 groups = [inputs.combined_group()]
             else:
                 dialog = PaymentMergeDialog(inputs, self)
-                if dialog.exec() != QDialog.DialogCode.Accepted:
-                    return
-                groups = dialog.selected_groups()
+                try:
+                    if dialog.exec() != QDialog.DialogCode.Accepted:
+                        return
+                    groups = dialog.selected_groups()
+                finally:
+                    dialog.deleteLater()
             service.generate_groups(self._current_item_detail_id, groups)
             self._populate_item_detail(self._current_item_detail_id)
         except PaymentScreenshotMergeError as error:

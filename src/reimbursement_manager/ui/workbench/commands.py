@@ -17,6 +17,7 @@ from reimbursement_manager.services.workflow_service import SubmissionNotReadyEr
 from reimbursement_manager.ui.windows.main_window import NewBatchDialog
 from reimbursement_manager.ui.windows.payment_merge_dialog import PaymentMergeDialog
 from reimbursement_manager.ui.workbench.chrome import FlatComboBox
+from reimbursement_manager.ui.workbench.dialog_title import DialogTitleBar
 from reimbursement_manager.ui.workbench.editor import label, money
 from reimbursement_manager.ui.workbench.library import ALL
 
@@ -155,16 +156,20 @@ class Commands:
         if not self.w.flush() or not self.w.current_id:
             return
         item_id = self.w.current_id
-        inputs = self.s.merge.get_inputs(item_id)
+        inputs = self.s.merge.get_inputs(item_id, allow_incomplete=True)
         dialog = PaymentMergeDialog(inputs, self.w)
-        if dialog.exec():
+        try:
+            if not dialog.exec():
+                return
             groups = dialog.selected_groups()
-            item = self.s.items.get_item(item_id)
-            existing = self.s.merge.current_results(item, self.s.attachments.list_attachments(item_id))
-            if tuple(groups) != inputs.saved_groups or not all(existing):
-                self.s.merge.generate_groups(item_id, groups)
-            self.w.refresh_item(item_id)
-            self.w.notice(f"{item.name} · {len(groups)} 组支付凭证已就绪")
+        finally:
+            dialog.deleteLater()
+        item = self.s.items.get_item(item_id)
+        existing = self.s.merge.current_results(item, self.s.attachments.list_attachments(item_id))
+        if tuple(groups) != inputs.saved_groups or not all(existing):
+            self.s.merge.generate_groups(item_id, groups)
+        self.w.refresh_item(item_id)
+        self.w.notice(f"{item.name} · {len(groups)} 组支付凭证已就绪")
 
     def attachment(self, item_id: int, attachment_id: int, action: str) -> None:
         if item_id != self.w.current_id or not self.w.flush():
@@ -218,6 +223,8 @@ class Commands:
         dialog.setWindowTitle("核对批次导出")
         dialog.setMinimumWidth(390)
         layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 4, 16, 16)
+        DialogTitleBar(dialog)
         layout.addWidget(label(self.w.batches[batch_id].name, "title"))
         layout.addWidget(label(f"{len(items)} 件    {money(sum(i.total_amount_cents for i in items))}", "total"))
         if missing:

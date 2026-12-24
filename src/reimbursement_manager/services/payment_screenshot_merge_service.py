@@ -108,14 +108,14 @@ class PaymentScreenshotMergeService:
             return MergeAvailability(False, str(error))
         return MergeAvailability(True, "")
 
-    def get_inputs(self, item_id: int) -> MergeInputs:
+    def get_inputs(self, item_id: int, *, allow_incomplete: bool = False) -> MergeInputs:
         with self._database.transaction() as session:
             item = ItemRepository(session).get_by_id(item_id)
             if item is None:
                 raise ItemNotFoundError(item_id)
-            return self._load_inputs(session, item)
+            return self._load_inputs(session, item, allow_incomplete=allow_incomplete)
 
-    def _load_inputs(self, session: Session, item: Item) -> MergeInputs:
+    def _load_inputs(self, session: Session, item: Item, *, allow_incomplete: bool = False) -> MergeInputs:
         materials = MaterialTypeRepository(session)
         repository = AttachmentRepository(session)
         columns: list[tuple[MergeSource, ...]] = []
@@ -127,6 +127,9 @@ class PaymentScreenshotMergeService:
                 item_id=item.id, material_type_id=material.id
             ) if not a.is_derived]
             if not originals:
+                if allow_incomplete:
+                    columns.append(())
+                    continue
                 raise RequiredScreenshotMissingError(code)
             sources = []
             for attachment in originals:
@@ -136,6 +139,8 @@ class PaymentScreenshotMergeService:
             if not sources:
                 raise UnsupportedMergeSourceError(code)
             columns.append(tuple(sources))
+        if not any(columns):
+            raise RequiredScreenshotMissingError(ORDER_SCREENSHOT_CODE)
         return MergeInputs(
             columns[0], columns[1],
             tuple(MergeGroup.from_dict(entry) for entry in item.payment_merge_plan or ()),
