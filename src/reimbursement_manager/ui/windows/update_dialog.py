@@ -1,20 +1,15 @@
-"""Settings-page block that checks for, downloads, and applies an update.
-
-The widget owns the whole lifecycle so ``main_window`` only has to drop it into
-the settings page.  Network and disk work runs in ``QThread`` workers because the
-rest of the application is synchronous and a 54 MB download must not freeze the
-window.
-"""
+"""Shared startup and settings checks for updates of the Windows portable build."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import logging
 import os
 from pathlib import Path
 import subprocess
 
-from PySide6.QtCore import QPoint, QThread, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QThread, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -65,7 +60,7 @@ class UpdateCheckWorker(QThread):
         self,
         service: UpdateService,
         current_version: str,
-        parent: QWidget | None = None,
+        parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._service = service
@@ -252,110 +247,107 @@ class UpdateDialog(QDialog):
             super().reject()
 
 
-class UpdateSection(QFrame):
-    """The "应用更新" block shown on the settings page."""
+class UpdateController(QObject):
+    """Keep network workers alive across closing and reopening the settings dialog."""
 
-    def __init__(self, context: UpdateContext, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
+    changed = Signal()
+
+    def __init__(
+        self,
+        context: UpdateContext,
+        window: QWidget,
+        *,
+        dialog_owner: Callable[[], QWidget | None] | None = None,
+    ) -> None:
+        super().__init__(window)
+        self._window = window
+        self._dialog_owner = dialog_owner or window.window
         self._context = context
         self._check_worker: UpdateCheckWorker | None = None
         self._download_dialog: UpdateDialog | None = None
-        self._build_ui()
-        self._startup_timer = QTimer(self)
-        self._startup_timer.setSingleShot(True)
-        self._startup_timer.timeout.connect(self._check_for_update)
-        self._startup_timer.start(STARTUP_CHECK_DELAY_MS)
-        QApplication.instance().aboutToQuit.connect(self._finish_check_on_exit)
+        self._pending: UpdateInfo | None = None
+        self.status = ""
+        self.failed = False
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._on_timeout)
+        self._timer.start(STARTUP_CHECK_DELAY_MS)
+        QApplication.instance().aboutToQuit.connect(self.shutdown)
 
-    def _build_ui(self) -> None:
-        self.setObjectName("settingsGroupSurface")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(6)
+    @property
+    def busy(self) -> bool:
+        return self._check_worker is not None or self._download_dialog is not None
 
-        title = QLabel("应用更新")
-        title.setObjectName("settingsSectionTitle")
-        layout.addWidget(title)
+    def _set_status(self, message: str, *, failed: bool = False) -> None:
+        self.status = message
+        self.failed = failed
+        self.changed.emit()
 
-        description = QLabel("更新只替换程序文件，数据库与附件不受影响。")
-        description.setObjectName("settingsSectionDescription")
-        description.setWordWrap(True)
-        layout.addWidget(description)
+    def _on_timeout(self) -> None:
+        if self._pending is None:
+            self.check()
+        else:
+            self._offer_update()
 
-        self.check_button = QPushButton("检查更新")
-        self.check_button.setObjectName("secondaryButton")
-        self.check_button.clicked.connect(self._check_for_update)
-        layout.addWidget(self.check_button, alignment=Qt.AlignmentFlag.AlignLeft)
-
-        self.status_label = QLabel()
-        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.status_label.setObjectName("settingsRowDetail")
-        self.status_label.setWordWrap(True)
-        self.status_label.hide()
-        layout.addWidget(self.status_label)
-
-        self.release_link = QLabel(f'<a href="{LATEST_RELEASE_PAGE}">打开官方发布页</a>')
-        self.release_link.setOpenExternalLinks(True)
-        self.release_link.hide()
-        layout.addWidget(self.release_link)
-
-    def _set_status(self, message: str) -> None:
-        self.status_label.setText(message)
-        self.status_label.show()
-
-    def _check_for_update(self) -> None:
-        self._startup_timer.stop()
-        if self._check_worker is not None or self._download_dialog is not None:
+    def check(self) -> None:
+        if self.busy:
             return
-        self.check_button.setEnabled(False)
-        self.release_link.hide()
-        self._set_status("正在检查更新…")
-
+        self._timer.stop()
+        if self._pending is not None:
+            self._offer_update()
+            return
         self._check_worker = UpdateCheckWorker(
             self._context.service, self._context.current_version, self
         )
         self._check_worker.succeeded.connect(self._on_checked)
         self._check_worker.failed.connect(self._on_check_failed)
         self._check_worker.finished.connect(self._on_check_finished)
+        self._set_status("正在检查更新…")
         self._check_worker.start()
 
     def _on_check_finished(self) -> None:
         if self._check_worker is not None:
             self._check_worker.deleteLater()
             self._check_worker = None
-        self.check_button.setEnabled(self._download_dialog is None)
+        self.changed.emit()
 
-    def _finish_check_on_exit(self) -> None:
-        self._startup_timer.stop()
+    def shutdown(self) -> None:
+        self._timer.stop()
         if self._check_worker is not None:
             self._check_worker.wait()
 
     def _on_checked(self, info: object) -> None:
         if info is None:
-            self._set_status(f"已是最新版本（{self._context.current_version}）。")
-            return
-
-        update_info = info if isinstance(info, UpdateInfo) else None
-        if update_info is None:
+            self._set_status(f"已是最新版本（v{self._context.current_version}）。")
+        elif isinstance(info, UpdateInfo):
+            self._pending = info
+            self._offer_update()
+        else:
             self._set_status("更新信息异常，请稍后重试。")
-            return
-
-        self._set_status(f"发现新版本 v{update_info.version}。")
-        self._show_dialog(update_info)
 
     def _on_check_failed(self, message: str) -> None:
-        self._set_status(f"检查更新失败：{message}")
-        self.release_link.show()
+        self._set_status(f"检查更新失败：{message}", failed=True)
 
-    def _show_dialog(self, info: UpdateInfo) -> None:
+    def _offer_update(self) -> None:
+        info = self._pending
+        if info is None:
+            return
+        owner = self._dialog_owner()
+        if owner is None:
+            # Do not interrupt an unfinished item or cover another modal dialog.
+            self._set_status(f"可更新至 v{info.version}。")
+            self._timer.start(1000)
+            return
+        self._pending = None
         dialog = UpdateDialog(
             info,
             self._context.service,
             self._context.updates_directory,
             current_version=self._context.current_version,
-            parent=self.window(),
+            parent=owner,
         )
         self._download_dialog = dialog
+        self._set_status(f"发现新版本 v{info.version}。")
         dialog.finished.connect(lambda result: self._on_dialog_finished(info.version, result))
         dialog.open_centered()
 
@@ -366,17 +358,17 @@ class UpdateSection(QFrame):
         program_directory = dialog.program_directory
         self._download_dialog = None
         dialog.deleteLater()
-        self.check_button.setEnabled(self._check_worker is None)
         if result != QDialog.DialogCode.Accepted or program_directory is None:
             self._set_status(f"可更新至 v{version}。")
             return
+        self.changed.emit()
         self._restart_for_update(program_directory, version)
 
     def _restart_for_update(self, program_directory: Path, version: str) -> None:
         executable = program_directory / EXECUTABLE_NAME
         if not executable.is_file():
             QMessageBox.warning(
-                self, "无法完成更新", "更新包中没有找到主程序，请手动重新安装。"
+                self._window, "无法完成更新", "更新包中没有找到主程序，请手动重新安装。"
             )
             return
 
@@ -399,7 +391,7 @@ class UpdateSection(QFrame):
         except OSError as error:
             logger.exception("Could not start the updater")
             QMessageBox.warning(
-                self, "无法完成更新", f"启动更新程序失败：{error}"
+                self._window, "无法完成更新", f"启动更新程序失败：{error}"
             )
             return
 
@@ -407,3 +399,51 @@ class UpdateSection(QFrame):
         application = QApplication.instance()
         if application is not None:
             application.quit()
+
+
+class UpdateSection(QFrame):
+    """The "应用更新" block shown on the settings page."""
+
+    def __init__(self, context: UpdateContext, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.controller = UpdateController(context, self)
+        self._build_ui()
+        self.controller.changed.connect(self._sync_status)
+
+    def _build_ui(self) -> None:
+        self.setObjectName("settingsGroupSurface")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(6)
+
+        title = QLabel("应用更新")
+        title.setObjectName("settingsSectionTitle")
+        layout.addWidget(title)
+
+        description = QLabel("更新只替换程序文件，数据库与附件不受影响。")
+        description.setObjectName("settingsSectionDescription")
+        description.setWordWrap(True)
+        layout.addWidget(description)
+
+        self.check_button = QPushButton("检查更新")
+        self.check_button.setObjectName("secondaryButton")
+        self.check_button.clicked.connect(self.controller.check)
+        layout.addWidget(self.check_button, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.status_label = QLabel()
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.status_label.setObjectName("settingsRowDetail")
+        self.status_label.setWordWrap(True)
+        self.status_label.hide()
+        layout.addWidget(self.status_label)
+
+        self.release_link = QLabel(f'<a href="{LATEST_RELEASE_PAGE}">打开官方发布页</a>')
+        self.release_link.setOpenExternalLinks(True)
+        self.release_link.hide()
+        layout.addWidget(self.release_link)
+
+    def _sync_status(self) -> None:
+        self.check_button.setEnabled(not self.controller.busy)
+        self.status_label.setText(self.controller.status)
+        self.status_label.setVisible(bool(self.controller.status))
+        self.release_link.setVisible(self.controller.failed)

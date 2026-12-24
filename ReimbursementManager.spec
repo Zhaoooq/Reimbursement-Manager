@@ -44,7 +44,7 @@ entry = "trial_entry.py" if trial else "build_entry.py"
 # Keep the production updater's existing executable and release layout.
 app_name = "BaoGo" if trial else "ReimbursementManager"
 version_info = None
-if trial and os.name == "nt":
+if os.name == "nt":
     from PyInstaller.utils.win32.versioninfo import (
         FixedFileInfo, StringFileInfo, StringStruct, StringTable,
         VarFileInfo, VarStruct, VSVersionInfo,
@@ -56,8 +56,8 @@ if trial and os.name == "nt":
         ffi=FixedFileInfo(filevers=parts, prodvers=parts),
         kids=[
             StringFileInfo([StringTable("080404B0", [
-                StringStruct("FileDescription", app_name),
-                StringStruct("ProductName", app_name),
+                StringStruct("FileDescription", "BaoGo"),
+                StringStruct("ProductName", "BaoGo"),
                 StringStruct("InternalName", app_name),
                 StringStruct("OriginalFilename", f"{app_name}.exe"),
                 StringStruct("FileVersion", version),

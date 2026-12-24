@@ -89,7 +89,7 @@ class DialogTitleBar(QFrame):
             self._frame = _DialogFrame(self, int(dialog.winId()))
             QApplication.instance().installNativeEventFilter(self._frame)
             windows_frame.extend_title_bar(dialog)
-            # Qt appends the display name to the HWND title in trial builds.
+            # Qt appends the display name to the HWND title.
             windows_frame.user32.SetWindowTextW(wintypes.HWND(self._frame.hwnd), dialog.windowTitle())
 
     def hideEvent(self, event: QHideEvent) -> None:

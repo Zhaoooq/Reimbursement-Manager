@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from threading import Event
+from unittest.mock import Mock
 
 import pytest
 from PySide6.QtCore import QTimer, Qt
@@ -23,7 +25,7 @@ from PySide6.QtWidgets import (
 from reimbursement_manager.app import initialize_runtime_database
 from reimbursement_manager.database import DatabaseManager
 from reimbursement_manager.domain import ReimbursementStatus
-from reimbursement_manager.services.update_service import UpdateService
+from reimbursement_manager.services.update_service import LATEST_RELEASE_PAGE, UpdateService
 from reimbursement_manager.services.workbench_service import WorkbenchService
 from reimbursement_manager.ui.windows.update_dialog import UpdateContext
 from reimbursement_manager.ui.workbench.chrome import Colors, NIGHT
@@ -38,6 +40,7 @@ from reimbursement_manager.ui.workbench.settings_dialog import (
     settings_dialog_style,
 )
 from reimbursement_manager.ui.workbench.window import Workbench
+from reimbursement_manager.version import __version__
 
 
 @pytest.fixture
@@ -301,32 +304,52 @@ def test_theme_sync_backup_and_overview_sections(
         dialog.deleteLater()
 
 
-def test_settings_dialog_shows_update_row_when_update_context_provided(
-    workbench: Workbench, tmp_path: Path,
+def test_manual_update_check_survives_settings_close_and_reopen(
+    workbench: Workbench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app = QApplication.instance()
+    monkeypatch.setattr("reimbursement_manager.ui.windows.update_dialog.STARTUP_CHECK_DELAY_MS", 5000)
+    release = Event()
+    service = Mock(spec=UpdateService)
+    service.check_for_update.side_effect = lambda version: release.wait(4) and None
     ctx = UpdateContext(
-        service=UpdateService(),
-        current_version="0.2.9",
+        service=service,
+        current_version=__version__,
         install_directory=tmp_path / "install",
         updates_directory=tmp_path / "updates",
     )
-    dialog = SettingsDialog(
-        workbench.services,
-        dark=False,
-        initial_section=SECTION_SETTINGS,
-        update_context=ctx,
-        trial=False,
-        parent=workbench,
-    )
+    window = Workbench(workbench.services, tmp_path, update_context=ctx)
+    window.show()
+    dialog = window.create_settings_dialog()
     dialog.show()
     app.processEvents()
     try:
         assert dialog.check_update_button is not None
         assert dialog.check_update_button.text() == "检查更新"
+        assert LATEST_RELEASE_PAGE in dialog.update_release_link.text()
+        assert dialog.application_version_label.text() == f"v{__version__}"
+        dialog.check_update_button.click()
+        assert not dialog.check_update_button.isEnabled()
+        dialog.reject()
+        dialog.deleteLater()
+        QTest.qWait(20)
+        dialog = window.create_settings_dialog()
+        dialog.show()
+        assert not dialog.check_update_button.isEnabled()
+        release.set()
+        for _ in range(150):
+            if dialog.check_update_button.isEnabled():
+                break
+            QTest.qWait(10)
+        assert dialog.check_update_button.isEnabled()
+        assert "已是最新版本" in dialog.update_status_label.text()
+        service.check_for_update.assert_called_once_with(__version__)
     finally:
+        release.set()
         dialog.close()
         dialog.deleteLater()
+        window.close()
+        window.deleteLater()
 
 
 def test_settings_gear_button_opens_v3_dialog_directly_without_menu(
@@ -447,4 +470,3 @@ def test_workbench_manage_entry_empty_templates_and_restore_validation(
     finally:
         dialog.close()
         dialog.deleteLater()
-

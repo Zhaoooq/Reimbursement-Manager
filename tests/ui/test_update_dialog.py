@@ -14,9 +14,14 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from reimbursement_manager.app import initialize_runtime_database
+from reimbursement_manager.database import DatabaseManager
 from reimbursement_manager.services.update_service import UpdateInfo, UpdateService, UpdateUnavailableError
+from reimbursement_manager.services.workbench_service import WorkbenchService
 from reimbursement_manager.ui.windows import MainWindow, update_dialog
 from reimbursement_manager.ui.windows.update_dialog import UpdateContext, UpdateDialog
+from reimbursement_manager.ui.workbench.window import Workbench
+from reimbursement_manager.version import __version__
 
 
 def wait_until(condition: Callable[[], bool]) -> None:
@@ -24,6 +29,49 @@ def wait_until(condition: Callable[[], bool]) -> None:
     while not condition() and time.monotonic() < deadline:
         QTest.qWait(10)
     assert condition()
+
+
+@pytest.mark.parametrize("trial", [False, True])
+def test_baogo_startup_updates_only_in_production_and_waits_for_drafts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, trial: bool,
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr(update_dialog, "STARTUP_CHECK_DELAY_MS", 0)
+    settings, _ = initialize_runtime_database(tmp_path)
+    database = DatabaseManager.from_sqlite_path(settings.database_path)
+    service = Mock(spec=UpdateService)
+    service.check_for_update.return_value = UpdateInfo(
+        "0.3.1", "v0.3.1", "更新说明", "portable.zip", "https://example.invalid", 1, None
+    )
+    window = Workbench(
+        WorkbenchService(database, settings), settings.paths.config_dir, trial=trial,
+        update_context=UpdateContext(service, __version__, tmp_path, tmp_path),
+    )
+    window.editor.dirty = True
+    window.show()
+    try:
+        if trial:
+            QTest.qWait(50)
+            assert window.updates is None
+            assert window.create_settings_dialog().check_update_button is None
+            service.check_for_update.assert_not_called()
+            return
+        assert window.updates is not None
+        wait_until(lambda: "可更新" in window.updates.status)
+        assert app.activeModalWidget() is None
+        window.editor.dirty = False
+        wait_until(lambda: isinstance(app.activeModalWidget(), UpdateDialog))
+        dialog = app.activeModalWidget()
+        assert dialog.parentWidget() is window
+        dialog.later_button.click()
+        service.check_for_update.assert_called_once_with(__version__)
+        service.download.assert_not_called()
+    finally:
+        window.editor.dirty = False
+        window.close()
+        window.deleteLater()
+        database.dispose()
 
 
 def test_startup_and_manual_check_open_centered_dialog(
@@ -42,7 +90,7 @@ def test_startup_and_manual_check_open_centered_dialog(
     section = window.update_section
     assert section is not None
     restart = Mock()
-    monkeypatch.setattr(section, "_restart_for_update", restart)
+    monkeypatch.setattr(section.controller, "_restart_for_update", restart)
     try:
         wait_until(lambda: isinstance(app.activeModalWidget(), UpdateDialog))
         dialog = app.activeModalWidget()

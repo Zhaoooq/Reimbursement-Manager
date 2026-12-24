@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 
 from reimbursement_manager.services.invoice_service import read_invoice
 from reimbursement_manager.services.workbench_service import ImportResult, Row, WorkbenchService
-from reimbursement_manager.ui.windows.update_dialog import UpdateContext
+from reimbursement_manager.ui.windows.update_dialog import UpdateContext, UpdateController
 from reimbursement_manager.ui.workbench import windows_frame
 from reimbursement_manager.ui.workbench.chrome import Colors, FontSize
 from reimbursement_manager.ui.workbench.commands import Commands
@@ -45,7 +45,6 @@ class Workbench(QMainWindow):
         super().__init__()
         self.services = services
         self.management = management
-        self._update_context = update_context
         self._trial = trial
         self._active_settings_dialog: SettingsDialog | None = None
         self.settings = QSettings(str(config_dir / "baogo.ini"), QSettings.Format.IniFormat)
@@ -99,6 +98,10 @@ class Workbench(QMainWindow):
         self.watch = QTimer(self)
         self.watch.timeout.connect(lambda: self.run(self.check_files))
         self.watch.start(1800)
+        self.updates = (
+            UpdateController(update_context, self, dialog_owner=self._update_owner)
+            if update_context is not None and not trial else None
+        )
         if QApplication.platformName() == "windows":
             windows_frame.extend_title_bar(self)
 
@@ -605,6 +608,14 @@ class Workbench(QMainWindow):
             self.lib.overview_button.setChecked(True)
             self.lib.overview_button.setFocus()
 
+    def _update_owner(self) -> QWidget | None:
+        if self.busy or self.editor.dirty or self.creating or not self.isVisible():
+            return None
+        modal = QApplication.activeModalWidget()
+        if modal is not None:
+            return modal if modal is self._active_settings_dialog else None
+        return self
+
     def create_settings_dialog(self, page: int | str = SECTION_SETTINGS) -> SettingsDialog:
         """Create a themed v3 Settings & Templates modal bound to this workbench."""
         return SettingsDialog(
@@ -616,7 +627,7 @@ class Workbench(QMainWindow):
             on_theme_changed=self.set_dark,
             before_data_action=self.flush,
             on_templates_changed=self._sync_templates_from_settings,
-            update_context=self._update_context,
+            updates=self.updates,
             trial=self._trial,
             parent=self,
         )
@@ -646,6 +657,8 @@ class Workbench(QMainWindow):
             return
         self.settings.setValue("columns", self.preview_sizes or self.splitter.sizes())
         self.settings.sync()
+        if self.updates is not None:
+            self.updates.shutdown()
         self.watch.stop()
         self.pool.clear()
         self.pool.waitForDone()

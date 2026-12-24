@@ -135,9 +135,8 @@ def main(
 
     application = QApplication.instance() or QApplication([])
     install_standard_titles(application)
-    if trial:
-        application.setApplicationName("BaoGo")
-        application.setApplicationDisplayName("BaoGo")
+    application.setApplicationName("BaoGo")
+    application.setApplicationDisplayName("BaoGo")
     try:
         with single_instance(instance_directory()) as watcher:
             if watcher is None:

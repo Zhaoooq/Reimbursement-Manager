@@ -901,6 +901,9 @@ def test_same_name_drop_blocked_by_bad_price_and_disk_change(
     assert not w.services.attachments.list_attachments(second)
     record, = w.services.attachments.list_attachments(first)
     path = w.services.attachments.get_attachment_path(record.id)
+    # The drop schedules a thumbnail read. On Windows it can still hold the
+    # file open when this test simulates an external edit and deletion.
+    assert w.pool.waitForDone(5000)
     path.write_bytes(b"external edits")
     with pytest.raises(AttachmentServiceError, match="外部修改"):
         w.services.undo(w.undo_record)

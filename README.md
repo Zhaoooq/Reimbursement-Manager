@@ -1,7 +1,7 @@
 <div align="center">
-  <img src="docs/assets/app-icon.png" alt="报销归档 Logo" width="96" />
+  <img src="docs/assets/app-icon.png" alt="豹销 BaoGo" width="96" />
 
-  <h1>报销归档 · Reimbursement Manager</h1>
+  <h1>豹销 BaoGo · Reimbursement Manager</h1>
 
   <p><strong>一次归档，理清每一笔报销。</strong></p>
 
@@ -24,9 +24,9 @@
   </p>
 </div>
 
-> 本分支默认启动「豹销 BaoGo」三栏工作台。[独立试用说明](docs/baogo-trial.md)包括数据隔离、录入快捷键与本地构建方法。下方发布版链接仍指向已发布的软件。
+> 本分支准备 v0.3.0。上方下载链接始终指向 GitHub 最新公开版。正式版沿用 `ReimbursementManager.exe` 入口和原有数据目录。
 
-报销归档（Reimbursement Manager）是一款面向个人日常报销的 Windows 桌面小工具。它围绕“报销批次 → 报销物品 → 材料要求 → 实际附件”组织资料：拖入发票、实物照片或截图即可自动规范重命名并归档，每个物品还缺哪项材料、哪笔订单待生成支付凭证一目了然；凑齐后可按单品或整批一键导出提交材料。
+豹销 BaoGo 是一款面向个人日常报销的 Windows 桌面工具。在三栏工作台中，左侧选批次，中间看物品与缺项，右侧核对附件。拖入发票、实物照片或截图后，软件自动重命名并归档。材料收齐后，可以按物品或整批导出。
 
 你可以按报销场景自定义材料模板、对超过 200 元的物品按需设定入库单要求，也能在内置窗口里把多张订单与支付截图配对拼接成规范凭证。应用使用 Python 3.12+ 与 PySide6 构建，所有数据库与附件均保存在本机，无需联网账号，解压即用。
 
@@ -54,14 +54,15 @@
 
 ### 支付凭证多图拼接
 
-- 物品详情中，“支付截图”列出上传的原图，“支付凭证”用于合成订单与支付截图（支持 JPG/PNG）。
-- 一张订单截图配一张支付截图可一键生成；多张截图可打开“多图拼接”窗口，选择“同一笔付款”合成一张、“按上传顺序配对”生成多组，或手动“添加分组”。
-- 每组左列为订单、右列为支付，均从上向下拼接；支持拖动或右键调整顺序和分组，点击“预览”核对后再“生成全部凭证”。导出时按组收录当前凭证，历次生成结果仍可在详情中查看、打开和删除。
+- 订单与支付截图均为必需且各有一张有效 JPG 或 PNG 时，上传后可自动生成支付凭证。
+- 在“支付凭证”旁点击“+ 分组”，可合为一组、按顺序配对或手动添加分组。每组左侧为订单、右侧为支付。调整分组或顺序后，实时预览拼接效果，核对后生成凭证。
+- 导出时按组收录有效凭证。原图变更或缺失时，请重新核对拼图。
 
 ### 页面视图、搜索与导出
 
-- 左侧导航提供 **首页**、**报销批次**、**所有物品**、**待补材料**、**模板管理**、**设置** 6 个核心页面；首页和待补材料页集中列出待补齐材料与待生成凭证的物品。
-- “所有物品”页支持按物品名称、商家、订单号和批次名称实时搜索。
+- 启动后进入“全部物品”，可展开数据概览或切换到“待补齐”。按 Ctrl+F 可搜索物品名称、商家、订单号和批次名称。
+- 在批次中按 Ctrl+N 新增物品。把发票 PDF 拖到中栏可逐张建项，拖到右侧材料格则添加到当前物品。自动预填仅读取前五页的文本层，请核对金额和商家，扫描件需手工录入。
+- 点击右上角齿轮进入“设置与模板”，可调整主题、字号及材料模板。
 - 导出不会修改原始归档目录：
   - **单个物品导出**：在物品详情中导出提交材料目录（要求提交材料完整）。
   - **批次导出**：在批次详情中选择导出文件夹或批次 ZIP；材料不完整时会列出缺失明细，可取消或明确选择“强制导出”，强制导出时会附带生成 `导出结果.txt`。
@@ -70,11 +71,7 @@
 
 - 在“设置”页面可备份或恢复 SQLite 数据库；备份会同时生成 `.db` 与 `_info.json` 元信息文件，恢复前会自动校验数据库完整性与 Schema 版本，并先创建安全备份。
 - 支持单实例运行，再次启动程序会唤回已打开的窗口。
-- Portable 发布版启动后会在后台检查 GitHub Releases 更新，发现新版本时弹出提醒，也可在“设置 → 应用更新”中手动检查；更新会校验 SHA-256 并在重启后替换程序目录，不影响数据库与附件。
-
-## 使用 BaoGo 独立试用版
-
-将试用 ZIP 完整解压，运行 `BaoGo\BaoGo.exe`。试用数据和配置沿用原试用目录，详见[试用说明](docs/baogo-trial.md)。
+- Portable 发布版启动后会在后台检查 GitHub Releases 更新，发现新版本时弹出提醒。也可在“设置与备份 → 应用更新”中手动检查。更新会校验 SHA-256 并在重启后替换程序目录，不影响数据库与附件。
 
 ## 使用 Portable 发布版
 
@@ -85,7 +82,7 @@
 程序目录与用户数据相互独立。Portable 模式下，所有应用数据保存在 `%LOCALAPPDATA%\ReimbursementManager\` 下：
 
 - 数据库：`%LOCALAPPDATA%\ReimbursementManager\data\app.db`
-- 报销附件归档目录：`%LOCALAPPDATA%\ReimbursementManager\data\archive\`（可在“设置 → 数据与存储”中查看路径并点击“打开目录”）
+- 报销附件归档目录：`%LOCALAPPDATA%\ReimbursementManager\data\archive\`（可在“设置与备份”中查看路径并打开目录）
 - 附件回收目录：`%LOCALAPPDATA%\ReimbursementManager\data\archive\.trash\`
 - 日志：`%LOCALAPPDATA%\ReimbursementManager\logs\`
 - 配置与备份目录：`%LOCALAPPDATA%\ReimbursementManager\config\`、`%LOCALAPPDATA%\ReimbursementManager\backups\`（恢复数据库前自动生成的安全备份保存在 `data\backups\`）
@@ -118,8 +115,10 @@ archive/
 
 ### 版本升级说明
 
-- **从 v0.2.8 升级**：可在“设置 → 应用更新”中直接检查并升级；已有合并支付凭证会随数据库迁移保留。
-- **从 v0.2.7 及更早版本升级**：启动时自动执行数据库迁移，按旧材料清单唯一匹配已有模板；未自动匹配的旧物品可在物品详情点击“关联模板”，选定后立即同步材料清单。
+- **从 v0.2.9 或 v0.2.8 升级**，请先备份数据库和附件。v0.3.0 公开发布后，可在旧版“设置 → 应用更新”中检查更新。也可退出旧版后，将 `ReimbursementManager-0.3.0-win64.zip` 完整解压到新目录，保留 `_internal`，运行 `ReimbursementManager.exe`。正式版沿用原有数据库、归档、配置和单实例锁。v0.2.9 无需更改数据库结构，较早版本启动时会执行迁移。
+- **独立试用版**使用 `BaoGo.exe`，数据位于 `%LOCALAPPDATA%\BaoGo-Trial\ReimbursementManager\`，不参与正式版升级。正式版不会自动导入试用数据。详见[试用说明和快捷键](docs/baogo-trial.md)。
+- **从 v0.2.7 及更早版本升级**，启动时会自动执行数据库迁移，按旧材料清单唯一匹配已有模板。未自动匹配时，可在物品编辑区选择“本项模板”并保存。
+- **路径过长时**，请退出旧程序，手动将 ZIP 解压到较短的新目录，例如 `D:\Apps\BaoGo`。Windows 未开启长路径支持时，过深的解压或更新暂存目录可能导致迁移文件无法写入。
 
 ## 本地开发
 
@@ -189,6 +188,7 @@ python -m pytest
 
 ```powershell
 $env:QT_QPA_PLATFORM = "offscreen"
+$env:QT_QPA_FONTDIR = "$env:WINDIR\Fonts"
 python -m pytest
 ```
 
@@ -200,9 +200,10 @@ python -m pytest
 
 ### 构建 Portable 发布版
 
-1. 生成 PyInstaller `onedir` 构建（清理 `build/`、`dist/` 并构建 `ReimbursementManager.spec`）：
+1. 清除试用构建标记，使用正式入口生成 PyInstaller `onedir` 构建。脚本会清理本次构建的临时目录和对应程序目录。
 
 ```powershell
+Remove-Item Env:BAOGO_TRIAL_BUILD -ErrorAction SilentlyContinue
 python scripts/build_windows.py
 ```
 
@@ -216,7 +217,7 @@ python scripts/create_release.py
 
 ```text
 release/
-└─ ReimbursementManager-0.2.9-win64/
+└─ ReimbursementManager-0.3.0-win64/
 ```
 
 构建和发布产物不包含用户数据库、日志、备份、源码或报销附件。

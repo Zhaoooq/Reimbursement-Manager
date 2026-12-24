@@ -8,9 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import logging
-import os
 from pathlib import Path
-import subprocess
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPaintEvent, QPen
@@ -51,17 +49,9 @@ from reimbursement_manager.services.template_service import (
     TemplateService,
     TemplateServiceError,
 )
-from reimbursement_manager.services.update_service import (
-    EXECUTABLE_NAME,
-    LATEST_RELEASE_PAGE,
-    UpdateInfo,
-)
+from reimbursement_manager.services.update_service import LATEST_RELEASE_PAGE
 from reimbursement_manager.services.workbench_service import WorkbenchService
-from reimbursement_manager.ui.windows.update_dialog import (
-    UpdateCheckWorker,
-    UpdateContext,
-    UpdateDialog,
-)
+from reimbursement_manager.ui.windows.update_dialog import UpdateController
 from reimbursement_manager.ui.workbench.chrome import (
     Colors,
     FlowLayout,
@@ -71,7 +61,6 @@ from reimbursement_manager.ui.workbench.chrome import (
     draw_sliders,
 )
 from reimbursement_manager.ui.workbench.dialog_title import DialogTitleBar
-from reimbursement_manager.updater import UPDATE_FLAG
 from reimbursement_manager.version import __version__
 
 logger = logging.getLogger(__name__)
@@ -1052,7 +1041,7 @@ class SettingsDialog(QDialog):
         on_font_size_changed: Callable[[FontSize], None] | None = None,
         before_data_action: Callable[[], bool] | None = None,
         on_templates_changed: Callable[[], None] | None = None,
-        update_context: UpdateContext | None = None,
+        updates: UpdateController | None = None,
         trial: bool = False,
         parent: QWidget | None = None,
     ) -> None:
@@ -1065,11 +1054,9 @@ class SettingsDialog(QDialog):
         self._on_font_size_changed = on_font_size_changed
         self._before_data_action = before_data_action
         self._on_templates_changed = on_templates_changed
-        self._update_context = update_context
+        self._updates = None if trial else updates
         self._trial = trial
         self._desktop = DesktopIntegrationService()
-        self._check_worker: UpdateCheckWorker | None = None
-        self._download_dialog: UpdateDialog | None = None
         self.changed = False
 
         self.setObjectName("settingsDialog")
@@ -1677,7 +1664,7 @@ class SettingsDialog(QDialog):
         self.check_update_button: QPushButton | None = None
         self.update_status_label: QLabel | None = None
         self.update_release_link: QLabel | None = None
-        if self._update_context is not None:
+        if self._updates is not None:
             about_layout.addWidget(_divider())
             update_block = QVBoxLayout()
             update_block.setSpacing(6)
@@ -1703,6 +1690,7 @@ class SettingsDialog(QDialog):
 
             self.update_status_label = QLabel()
             self.update_status_label.setObjectName("rowDesc")
+            self.update_status_label.setTextFormat(Qt.TextFormat.PlainText)
             self.update_status_label.setWordWrap(True)
             self.update_status_label.hide()
             update_block.addWidget(self.update_status_label)
@@ -1714,6 +1702,8 @@ class SettingsDialog(QDialog):
             self.update_release_link.hide()
             update_block.addWidget(self.update_release_link)
             about_layout.addLayout(update_block)
+            self._updates.changed.connect(self._sync_update_status)
+            self._sync_update_status()
 
         layout.addWidget(about_card)
         layout.addStretch()
@@ -1835,99 +1825,13 @@ class SettingsDialog(QDialog):
     # ── Update Check Support (Packaged Non-Trial) ───────────────────────────
 
     def _check_for_update(self) -> None:
-        if self._update_context is None or self._check_worker is not None or self._download_dialog is not None:
-            return
-        if not self._ready_for_data_action():
-            return
-        if self.check_update_button is not None:
-            self.check_update_button.setEnabled(False)
-        if self.update_release_link is not None:
-            self.update_release_link.hide()
-        self._set_update_status("正在检查更新…")
+        if self._updates is not None and self._ready_for_data_action():
+            self._updates.check()
 
-        self._check_worker = UpdateCheckWorker(
-            self._update_context.service, self._update_context.current_version, self
-        )
-        self._check_worker.succeeded.connect(self._on_update_checked)
-        self._check_worker.failed.connect(self._on_update_failed)
-        self._check_worker.finished.connect(self._on_update_check_finished)
-        self._check_worker.start()
-
-    def _set_update_status(self, message: str) -> None:
-        if self.update_status_label is not None:
-            self.update_status_label.setText(message)
-            self.update_status_label.show()
-
-    def _on_update_check_finished(self) -> None:
-        if self._check_worker is not None:
-            self._check_worker.deleteLater()
-            self._check_worker = None
-        if self.check_update_button is not None:
-            self.check_update_button.setEnabled(self._download_dialog is None)
-
-    def _on_update_checked(self, info: object) -> None:
-        if self._update_context is None:
+    def _sync_update_status(self) -> None:
+        if self._updates is None:
             return
-        if info is None:
-            self._set_update_status(f"已是最新版本（v{self._update_context.current_version}）。")
-            return
-        if not isinstance(info, UpdateInfo):
-            self._set_update_status("更新信息异常，请稍后重试。")
-            return
-        self._set_update_status(f"发现新版本 v{info.version}。")
-        dialog = UpdateDialog(
-            info,
-            self._update_context.service,
-            self._update_context.updates_directory,
-            current_version=self._update_context.current_version,
-            parent=self,
-        )
-        dialog.setStyleSheet(settings_dialog_style(self._colors))
-        self._download_dialog = dialog
-        dialog.finished.connect(lambda result: self._on_update_dialog_finished(info.version, result))
-        dialog.open_centered()
-
-    def _on_update_failed(self, message: str) -> None:
-        self._set_update_status(f"检查更新失败：{message}")
-        if self.update_release_link is not None:
-            self.update_release_link.show()
-
-    def _on_update_dialog_finished(self, version: str, result: int) -> None:
-        dialog = self._download_dialog
-        if dialog is None or self._update_context is None:
-            return
-        program_dir = dialog.program_directory
-        self._download_dialog = None
-        dialog.deleteLater()
-        if self.check_update_button is not None:
-            self.check_update_button.setEnabled(self._check_worker is None)
-        if result != QDialog.DialogCode.Accepted or program_dir is None:
-            self._set_update_status(f"可更新至 v{version}。")
-            return
-        executable = program_dir / EXECUTABLE_NAME
-        if not executable.is_file():
-            QMessageBox.warning(self, "无法完成更新", "更新包中没有找到主程序，请手动重新安装。")
-            return
-        command = [
-            str(executable),
-            UPDATE_FLAG,
-            "--from", str(program_dir),
-            "--to", str(self._update_context.install_directory),
-            "--wait-pid", str(os.getpid()),
-            "--version", version,
-        ]
-        try:
-            subprocess.Popen(command, cwd=str(program_dir), close_fds=True)  # noqa: S603
-        except OSError as error:
-            logger.exception("Could not start the updater")
-            QMessageBox.warning(self, "无法完成更新", f"启动更新程序失败：{error}")
-            return
-        self._set_update_status("正在重启以安装新版本…")
-        app = QApplication.instance()
-        if app is not None:
-            app.quit()
-
-    def closeEvent(self, event) -> None:  # type: ignore[override]
-        if self._check_worker is not None:
-            self._check_worker.wait(2000)
-        super().closeEvent(event)
+        self.check_update_button.setEnabled(not self._updates.busy)
+        self.update_status_label.setText(self._updates.status)
+        self.update_status_label.setVisible(bool(self._updates.status))
+        self.update_release_link.setVisible(self._updates.failed)

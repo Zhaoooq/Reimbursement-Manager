@@ -55,6 +55,17 @@ def test_create_release_copies_complete_onedir_and_writes_versioned_readme(
     readme = (destination / "README.txt").read_text(encoding="utf-8")
     assert release_script.__version__ in readme
     assert "%LOCALAPPDATA%\\ReimbursementManager\\data\\app.db" in readme
+    assert "https://github.com/Zhaoooq/Reimbursement-Manager/releases/latest" in readme
+    assert "ReimbursementManager.exe" in readme
+
+
+def test_create_release_blocks_trial_environment_even_with_old_production_build(
+    release_script, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    make_onedir(configure_paths(release_script, tmp_path))
+    monkeypatch.setenv("BAOGO_TRIAL_BUILD", "1")
+    with pytest.raises(RuntimeError, match="trial build mode"):
+        release_script.create_release()
 
 
 def test_create_release_refuses_existing_versioned_directory(release_script, tmp_path: Path) -> None:
@@ -67,10 +78,11 @@ def test_create_release_refuses_existing_versioned_directory(release_script, tmp
         release_script.create_release()
 
 
-def test_create_release_rejects_user_data_in_onedir(release_script, tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["app.db", "app.db-wal", "BaoGo.exe", "baogo.ini", ".env", "x.webp"])
+def test_create_release_rejects_user_data_in_onedir(release_script, tmp_path: Path, name: str) -> None:
     source = configure_paths(release_script, tmp_path)
     make_onedir(source)
-    (source / "app.db").write_bytes(b"not a release artifact")
+    (source / name).write_bytes(b"not a release artifact")
 
     with pytest.raises(RuntimeError, match="prohibited content"):
         release_script.create_release()

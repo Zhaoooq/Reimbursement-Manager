@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -29,7 +30,7 @@ def release_name(version: str = __version__) -> str:
 
 def build_readme(version: str = __version__) -> str:
     """Return the UTF-8 user-facing release instructions."""
-    return f"""报销归档 / ReimbursementManager
+    return f"""豹销 BaoGo / ReimbursementManager
 版本：{version}
 
 这是 Portable（便携）版本。
@@ -38,6 +39,11 @@ def build_readme(version: str = __version__) -> str:
 双击 ReimbursementManager.exe 即可启动。
 再次双击会唤回已打开的窗口。
 不需要安装 Python、VS Code 或开发环境。
+
+从旧版升级
+可在旧版的“设置 → 应用更新”检查更新。手动升级时请先退出旧版，将 ZIP 完整解压到新目录，
+保留同级的 _internal 文件夹，再运行 ReimbursementManager.exe。
+本包沿用正式版的数据与设置。独立试用版 BaoGo.exe 的数据不会自动导入。
 
 软件数据库
 默认保存在：
@@ -49,7 +55,7 @@ def build_readme(version: str = __version__) -> str:
 图片、PDF、合并支付截图等报销附件保存在软件中配置的归档目录，而不是程序目录。
 
 备份与恢复
-软件“设置”页面提供备份数据库和恢复数据库功能。
+点击齿轮，在“设置与备份”中备份或恢复数据库。
 数据库备份不包含报销附件。若需完整备份，请同时备份：
 1. 数据库备份文件
 2. 实际报销附件归档目录
@@ -57,8 +63,9 @@ def build_readme(version: str = __version__) -> str:
 恢复数据库会替换当前数据库；系统会在恢复前自动备份当前数据库。恢复不会恢复图片、PDF 等附件文件。
 
 自动更新
-启动后会自动检查新版本。收到提醒时可选择“立即更新”或“稍后”，也可在“设置 → 应用更新”中手动检查。
+启动后会自动检查新版本。收到提醒时可选择“立即更新”或“稍后”，也可在“设置与备份 → 应用更新”中手动检查。
 更新会下载完整程序包，并在重启后替换程序目录；数据库与报销附件不受影响。
+官方发布页 https://github.com/Zhaoooq/Reimbursement-Manager/releases/latest
 
 Portable 说明
 可以把整个 ReimbursementManager-{version}-{PLATFORM_NAME} 目录复制到其他位置。
@@ -89,9 +96,15 @@ def _assert_required_files(directory: Path) -> None:
 
 
 def _assert_no_user_data(directory: Path) -> None:
-    prohibited_suffixes = {".db", ".jpg", ".jpeg", ".png", ".pdf"}
-    prohibited_directories = {".trash", "backups", "logs", "tests", "src", ".venv"}
-    prohibited_files = {"pyproject.toml", "agents.md", "reimbursementmanager.spec"}
+    prohibited_suffixes = {
+        ".db", ".db-shm", ".db-wal", ".sqlite", ".sqlite3", ".log", ".tmp",
+        ".jpg", ".jpeg", ".png", ".pdf", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif",
+    }
+    prohibited_directories = {".trash", "archive", "backups", "logs", "tests", "src", ".venv"}
+    prohibited_files = {
+        "pyproject.toml", "agents.md", "reimbursementmanager.spec",
+        "baogo.exe", "baogo.ini", "trial_entry.py", ".env",
+    }
     prohibited = []
     for path in directory.rglob("*"):
         relative_path = path.relative_to(directory)
@@ -154,6 +167,8 @@ def _publish(directory: Path, destination: Path) -> None:
 
 def create_release() -> Path:
     """Copy the verified onedir build into a new versioned release directory."""
+    if os.environ.get("BAOGO_TRIAL_BUILD") == "1":
+        raise RuntimeError("Cannot create a production release in trial build mode.")
     source_executable = SOURCE_DIRECTORY / EXECUTABLE_NAME
     if not source_executable.is_file():
         raise FileNotFoundError(f"PyInstaller onedir executable was not found: {source_executable}")
