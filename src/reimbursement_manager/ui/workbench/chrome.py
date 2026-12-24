@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QByteArray, QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPaintEvent, QPen, QPixmap,
 )
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QComboBox, QLabel, QLayout, QLayoutItem, QPushButton, QSizePolicy, QWidget,
 )
@@ -94,46 +95,84 @@ def _scaled_canvas(width: int, height: int) -> tuple[QPixmap, QPainter]:
     return pm, p
 
 
-def brand_logo_pixmap(size: int = 24, dark: bool = False) -> QPixmap:
-    """24x24 BaoGo rounded deep-navy receipt + orange stripe + teal check badge."""
-    pm, p = _scaled_canvas(size, size)
-    p.scale(size / 36.0, size / 36.0)
-    p.setPen(QPen(QColor("#334155"), 1.2) if dark else Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#0f172a"))
-    p.drawRoundedRect(QRectF(0.6, 0.6, 34.8, 34.8), 9.0, 9.0)
+APP_ICON_SQUIRCLE_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="4" y1="2" x2="60" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22314A"/>
+      <stop offset="1" stop-color="#0B1120"/>
+    </linearGradient>
+    <linearGradient id="tl" x1="28" y1="44" x2="50" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0D9488"/>
+      <stop offset="1" stop-color="#2DD4BF"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#bg)"/>
+  <g transform="translate(32 32) scale(0.86) translate(-32 -32)">
+    <path d="M16 20 C16 14.5, 19.2 10.6, 23.0 11.2 C25.2 11.6, 26.8 14.0, 28.2 16.0 L35.8 16.0 C37.2 14.0, 38.8 11.6, 41.0 11.2 C44.8 10.6, 48.0 14.5, 48.0 20.0 L48.0 49.5 C48.0 51.0, 46.4 51.8, 45.2 51.0 L41.8 48.6 C40.8 47.9, 39.4 47.9, 38.4 48.6 L33.8 51.8 C32.7 52.6, 31.3 52.6, 30.2 51.8 L25.6 48.6 C24.6 47.9, 23.2 47.9, 22.2 48.6 L18.8 51.0 C17.6 51.8, 16.0 51.0, 16.0 49.5 Z" fill="#FFFFFF"/>
+    <circle cx="22.4" cy="15.8" r="2.2" fill="#FB923C"/>
+    <circle cx="41.6" cy="15.8" r="2.2" fill="#FB923C"/>
+    <rect x="23" y="25.5" width="14" height="3.6" rx="1.8" fill="#EA580C"/>
+    <rect x="23" y="32.5" width="18" height="3.0" rx="1.5" fill="#94A3B8" opacity="0.5"/>
+    <circle cx="42.5" cy="40.5" r="10.8" fill="#152033"/>
+    <circle cx="42.5" cy="40.5" r="8.8" fill="url(#tl)"/>
+    <path d="M38.6 40.6 L41.3 43.3 L46.6 37.9" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>"""
 
-    # White receipt body with subtle zigzag bottom edge
-    receipt = QPainterPath()
-    receipt.moveTo(11.5, 8.0)
-    receipt.lineTo(24.5, 8.0)
-    receipt.quadTo(26.0, 8.0, 26.0, 9.5)
-    receipt.lineTo(26.0, 27.5)
-    receipt.lineTo(22.5, 25.2)
-    receipt.lineTo(19.0, 27.5)
-    receipt.lineTo(15.5, 25.2)
-    receipt.lineTo(12.0, 27.5)
-    receipt.lineTo(10.0, 26.2)
-    receipt.lineTo(10.0, 9.5)
-    receipt.quadTo(10.0, 8.0, 11.5, 8.0)
-    receipt.closeSubpath()
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#ffffff"))
-    p.drawPath(receipt)
+_TITLEBAR_GLYPH_SVG_TEMPLATE = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="tl" x1="28" y1="44" x2="50" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0D9488"/>
+      <stop offset="1" stop-color="#2DD4BF"/>
+    </linearGradient>
+  </defs>
+  <path d="M16 20 C16 14.5, 19.2 10.6, 23.0 11.2 C25.2 11.6, 26.8 14.0, 28.2 16.0 L35.8 16.0 C37.2 14.0, 38.8 11.6, 41.0 11.2 C44.8 10.6, 48.0 14.5, 48.0 20.0 L48.0 49.5 C48.0 51.0, 46.4 51.8, 45.2 51.0 L41.8 48.6 C40.8 47.9, 39.4 47.9, 38.4 48.6 L33.8 51.8 C32.7 52.6, 31.3 52.6, 30.2 51.8 L25.6 48.6 C24.6 47.9, 23.2 47.9, 22.2 48.6 L18.8 51.0 C17.6 51.8, 16.0 51.0, 16.0 49.5 Z" fill="{sheetFill}"/>
+  <circle cx="22.4" cy="15.8" r="2.2" fill="#FB923C"/>
+  <circle cx="41.6" cy="15.8" r="2.2" fill="#FB923C"/>
+  <rect x="23" y="25.5" width="14" height="3.6" rx="1.8" fill="#EA580C"/>
+  <rect x="23" y="32.5" width="18" height="3.0" rx="1.5" fill="{barMuted}" opacity="0.5"/>
+  <circle cx="42.5" cy="40.5" r="10.8" fill="{bgCut}"/>
+  <circle cx="42.5" cy="40.5" r="8.8" fill="url(#tl)"/>
+  <path d="M38.6 40.6 L41.3 43.3 L46.6 37.9" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"""
 
-    p.setPen(QPen(QColor("#ea580c"), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-    p.drawLine(QPointF(13.0, 13.5), QPointF(20.5, 13.5))
-    p.setPen(QPen(QColor("#cbd5e1"), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-    p.drawLine(QPointF(13.0, 18.0), QPointF(17.5, 18.0))
 
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor("#0d9488"))
-    p.drawEllipse(QPointF(23.5, 22.5), 7.0, 7.0)
-    p.setPen(QPen(QColor("#ffffff"), 2.2, Qt.PenStyle.SolidLine,
-                  Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-    p.drawLine(QPointF(20.5, 22.5), QPointF(22.5, 24.6))
-    p.drawLine(QPointF(22.5, 24.6), QPointF(26.7, 20.4))
+def titlebar_glyph_svg(dark: bool = False) -> str:
+    """Return the frameless S1 micro-ear receipt SVG for Light or Dark titlebars."""
+    if dark:
+        return _TITLEBAR_GLYPH_SVG_TEMPLATE.format(
+            sheetFill="#F8FAFC", barMuted="#94A3B8", bgCut="#0B1120"
+        )
+    return _TITLEBAR_GLYPH_SVG_TEMPLATE.format(
+        sheetFill="#0F172A", barMuted="#CBD5E1", bgCut="#F1F5F9"
+    )
+
+
+def _render_svg_pixmap(svg: str, size: int, *, dpr: float = 2.0) -> QPixmap:
+    scale = max(2.0, float(dpr))
+    px = max(1, round(size * scale))
+    pm = QPixmap(px, px)
+    pm.setDevicePixelRatio(scale)
+    pm.fill(Qt.GlobalColor.transparent)
+    renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+    p = QPainter(pm)
+    p.setRenderHints(
+        QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+    )
+    renderer.render(p, QRectF(0.0, 0.0, float(size), float(size)))
     p.end()
     return pm
+
+
+def brand_logo_pixmap(size: int = 24, dark: bool = False, *, dpr: float = 2.0) -> QPixmap:
+    """Render the S1 micro-ear receipt squircle app icon at crisp HiDPI resolution."""
+    _ = dark
+    return _render_svg_pixmap(APP_ICON_SQUIRCLE_SVG, size, dpr=dpr)
+
+
+def titlebar_logo_pixmap(size: int = 22, dark: bool = False, *, dpr: float = 2.0) -> QPixmap:
+    """Render the frameless S1 titlebar glyph matching the active Light/Dark theme."""
+    return _render_svg_pixmap(titlebar_glyph_svg(dark=dark), size, dpr=dpr)
 
 
 def draw_lightning(p: QPainter, rect: QRectF, color: str) -> None:

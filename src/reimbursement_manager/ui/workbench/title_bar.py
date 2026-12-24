@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from reimbursement_manager.ui.workbench.chrome import (
-    Colors, IconButton, brand_logo_pixmap, gear_icon, search_icon, theme_icon,
+    Colors, IconButton, gear_icon, search_icon, theme_icon, titlebar_logo_pixmap,
 )
 
 
@@ -183,7 +183,9 @@ class TitleBar(QFrame):
         return None
 
     def apply_colors(self, colors: Colors) -> None:
-        self.logo.setPixmap(brand_logo_pixmap(22, dark=colors.dark))
+        self.logo.setPixmap(
+            titlebar_logo_pixmap(22, dark=colors.dark, dpr=max(2.0, self.devicePixelRatioF()))
+        )
         self._search_action.setIcon(search_icon(colors.subtle))
         self.theme.setIcon(theme_icon(colors.dark, colors.muted))
         self.theme.setToolTip("切换浅色外观" if colors.dark else "切换深色外观")

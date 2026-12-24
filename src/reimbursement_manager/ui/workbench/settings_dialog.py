@@ -1158,7 +1158,9 @@ class SettingsDialog(QDialog):
         self._dark = dark
         self._colors = NIGHT if dark else Colors()
         self.setStyleSheet(settings_dialog_style(self._colors))
-        self.brand_logo.setPixmap(brand_logo_pixmap(20, dark=dark))
+        dpr = max(2.0, self.devicePixelRatioF())
+        self.brand_logo.setPixmap(brand_logo_pixmap(20, dark=dark, dpr=dpr))
+        self.about_logo.setPixmap(brand_logo_pixmap(36, dark=dark, dpr=dpr))
         for btn in self.nav_buttons.values():
             btn.set_colors(self._colors)
         self._sync_theme_segment()
@@ -1597,6 +1599,9 @@ class SettingsDialog(QDialog):
 
         about_row = QHBoxLayout()
         about_row.setSpacing(12)
+        self.about_logo = QLabel()
+        self.about_logo.setFixedSize(36, 36)
+        about_row.addWidget(self.about_logo, 0, Qt.AlignmentFlag.AlignVCenter)
         about_meta = QVBoxLayout()
         about_meta.setSpacing(2)
         about_title = QLabel("豹销 BaoGo")
