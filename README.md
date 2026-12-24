@@ -72,6 +72,10 @@
 - 支持单实例运行，再次启动程序会唤回已打开的窗口。
 - Portable 发布版启动后会在后台检查 GitHub Releases 更新，发现新版本时弹出提醒，也可在“设置 → 应用更新”中手动检查；更新会校验 SHA-256 并在重启后替换程序目录，不影响数据库与附件。
 
+## 使用 BaoGo 独立试用版
+
+将试用 ZIP 完整解压，运行 `BaoGo\BaoGo.exe`。试用数据和配置沿用原试用目录，详见[试用说明](docs/baogo-trial.md)。
+
 ## 使用 Portable 发布版
 
 解压发布包后，直接运行目录中的 `ReimbursementManager.exe` 即可启动，无需安装 Python 或开发环境。再次双击会唤回已打开的窗口。

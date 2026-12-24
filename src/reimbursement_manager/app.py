@@ -133,6 +133,9 @@ def main(
         return updater.run_from_command_line(arguments)
 
     application = QApplication.instance() or QApplication([])
+    if trial:
+        application.setApplicationName("BaoGo")
+        application.setApplicationDisplayName("BaoGo")
     try:
         with single_instance(instance_directory()) as watcher:
             if watcher is None:
@@ -140,7 +143,7 @@ def main(
             return _run_window(application, watcher, project_root, frozen, run_event_loop, trial)
     except InstanceStartupError as error:
         logger.exception("Single-instance startup failed")
-        QMessageBox.critical(None, "无法启动报销材料管理器", str(error))
+        QMessageBox.critical(None, "无法启动 BaoGo" if trial else "无法启动报销材料管理器", str(error))
         return 1
 
 

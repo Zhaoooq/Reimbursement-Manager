@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import os
+import runpy
 import ssl
 
 
@@ -38,7 +39,33 @@ _rejected_ca_bundle = Path(ssl.__file__).parent / "codex-rejected-cas.pem"
 if _rejected_ca_bundle.is_file():
     datas.append((str(_rejected_ca_bundle), "."))
 
-entry = "trial_entry.py" if os.environ.get("BAOGO_TRIAL_BUILD") == "1" else "build_entry.py"
+trial = os.environ.get("BAOGO_TRIAL_BUILD") == "1"
+entry = "trial_entry.py" if trial else "build_entry.py"
+# Keep the production updater's existing executable and release layout.
+app_name = "BaoGo" if trial else "ReimbursementManager"
+version_info = None
+if trial and os.name == "nt":
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo, StringFileInfo, StringStruct, StringTable,
+        VarFileInfo, VarStruct, VSVersionInfo,
+    )
+
+    version = runpy.run_path(str(SOURCE_ROOT / "reimbursement_manager" / "version.py"))["__version__"]
+    parts = tuple(int(part) for part in version.split(".")) + (0,)
+    version_info = VSVersionInfo(
+        ffi=FixedFileInfo(filevers=parts, prodvers=parts),
+        kids=[
+            StringFileInfo([StringTable("080404B0", [
+                StringStruct("FileDescription", app_name),
+                StringStruct("ProductName", app_name),
+                StringStruct("InternalName", app_name),
+                StringStruct("OriginalFilename", f"{app_name}.exe"),
+                StringStruct("FileVersion", version),
+                StringStruct("ProductVersion", version),
+            ])]),
+            VarFileInfo([VarStruct("Translation", [2052, 1200])]),
+        ],
+    )
 a = Analysis(
     [str(PROJECT_ROOT / "scripts" / entry)],
     pathex=[str(SOURCE_ROOT)],
@@ -58,7 +85,8 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="ReimbursementManager",
+    name=app_name,
+    version=version_info,
     icon=str(SOURCE_ROOT / "reimbursement_manager" / "ui" / "resources" / "icons" / "app.ico"),
     debug=False,
     bootloader_ignore_signals=False,
@@ -74,5 +102,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name="ReimbursementManager",
+    name=app_name,
 )

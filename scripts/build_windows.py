@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,7 +14,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BUILD_DIRECTORY = PROJECT_ROOT / "build"
 DIST_DIRECTORY = PROJECT_ROOT / "dist"
 SPEC_FILE = PROJECT_ROOT / "ReimbursementManager.spec"
-EXECUTABLE_PATH = DIST_DIRECTORY / "ReimbursementManager" / "ReimbursementManager.exe"
+APP_NAME = "BaoGo" if os.environ.get("BAOGO_TRIAL_BUILD") == "1" else "ReimbursementManager"
+EXECUTABLE_PATH = DIST_DIRECTORY / APP_NAME / f"{APP_NAME}.exe"
 
 
 def _clean_artifact_directory(directory: Path) -> None:
@@ -33,7 +35,7 @@ def main() -> int:
     if not SPEC_FILE.is_file():
         raise FileNotFoundError(f"PyInstaller spec was not found: {SPEC_FILE}")
 
-    for artifact_directory in (BUILD_DIRECTORY, DIST_DIRECTORY):
+    for artifact_directory in (BUILD_DIRECTORY / SPEC_FILE.stem, EXECUTABLE_PATH.parent):
         if artifact_directory.exists():
             _clean_artifact_directory(artifact_directory)
 

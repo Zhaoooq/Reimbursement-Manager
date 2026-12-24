@@ -5,10 +5,10 @@ from collections import Counter
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFontMetrics, QKeyEvent, QResizeEvent
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout
+from PySide6.QtWidgets import QBoxLayout, QFrame, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout
 
 from reimbursement_manager.domain import ReimbursementStatus as Status
-from reimbursement_manager.ui.workbench.chrome import ElidedLabel
+from reimbursement_manager.ui.workbench.chrome import Colors, ElidedLabel
 from reimbursement_manager.ui.workbench.editor import label, money
 from reimbursement_manager.ui.workbench.listing import STATUS
 
@@ -35,6 +35,7 @@ class OverviewStrip(QFrame):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("overviewStrip")
+        self._amount_size = 19
         self.setToolTip("全部批次金额，不随搜索和筛选变化")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 10, 0, 10)
@@ -89,11 +90,15 @@ class OverviewStrip(QFrame):
         super().resizeEvent(event)
         self._fit_amounts()
 
+    def apply_colors(self, colors: Colors) -> None:
+        self._amount_size = colors.px(19)
+        self._fit_amounts()
+
     def _fit_amounts(self) -> None:
         # Keep all three figures at the same size without widening the splitter.
         available = (self.width() - 2) // 3 - 16
         font = next(iter(self.values.values())).font()
-        for size in range(19, 10, -1):
+        for size in range(self._amount_size, 10, -1):
             font.setPixelSize(size)
             metrics = QFontMetrics(font)
             if all(metrics.horizontalAdvance(v.text()) <= available for v in self.values.values()):
@@ -115,9 +120,11 @@ class HomeFilters(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        self.results = QHBoxLayout()
+        layout.addLayout(self.results)
         tabs = QHBoxLayout()
         tabs.setSpacing(10)
-        layout.addLayout(tabs)
+        self.results.addLayout(tabs)
         self.all = HomeButton("全部", "allTab")
         self.pending = HomeButton("待补齐", "pendingTab")
         for tab in (self.all, self.pending):
@@ -126,7 +133,7 @@ class HomeFilters(QFrame):
         self.subtotal = ElidedLabel("", "subtotal")
         self.subtotal.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.subtotal.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        tabs.addWidget(self.subtotal, 1)
+        self.results.addWidget(self.subtotal, 1)
 
         self.review = QFrame()
         self.review.setObjectName("readyRow")
@@ -152,6 +159,19 @@ class HomeFilters(QFrame):
         text = f"{prefix}  {money(total)}"
         self.subtotal.setText(text)
         self.subtotal.setToolTip(text)
+        self.fit_subtotal()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.fit_subtotal()
+
+    def fit_subtotal(self) -> None:
+        needed = sum(w.sizeHint().width() for w in (self.all, self.pending, self.subtotal)) + 20
+        wrap = self.width() < needed
+        self.results.setDirection(
+            QBoxLayout.Direction.TopToBottom if wrap else QBoxLayout.Direction.LeftToRight
+        )
+        self.results.setSpacing(0 if wrap else 10)
 
     def show_review(self, batch_id: int | None, name: str = "") -> None:
         self.review.setVisible(batch_id is not None)

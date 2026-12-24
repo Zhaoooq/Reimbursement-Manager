@@ -18,10 +18,11 @@ from reimbursement_manager.services.invoice_service import read_invoice
 from reimbursement_manager.services.workbench_service import ImportResult, Row, WorkbenchService
 from reimbursement_manager.ui.windows.update_dialog import UpdateContext
 from reimbursement_manager.ui.workbench import windows_frame
+from reimbursement_manager.ui.workbench.chrome import Colors, FontSize
 from reimbursement_manager.ui.workbench.commands import Commands
 from reimbursement_manager.ui.workbench.editor import Editor, button, label, money
 from reimbursement_manager.ui.workbench.library import ALL, PENDING, Library
-from reimbursement_manager.ui.workbench.listing import Colors, NIGHT, STATUS, style
+from reimbursement_manager.ui.workbench.listing import STATUS, style
 from reimbursement_manager.ui.workbench.materials import Materials
 from reimbursement_manager.ui.workbench.media import ProofView
 from reimbursement_manager.ui.workbench.settings_dialog import (
@@ -89,6 +90,7 @@ class Workbench(QMainWindow):
         self.splitter.setSizes([int(i) for i in saved] if isinstance(saved, list) and len(saved) == 3
                                else [196, 560, 324])
         self.dark = self.settings.value("dark", False, type=bool)
+        self.font_size = FontSize.from_setting(self.settings.value("fontSize", "standard"))
         self.apply_style()
         self.bind_signals()
         self.lib.overview_button.setChecked(self.settings.value("overviewExpanded", True, type=bool))
@@ -170,13 +172,21 @@ class Workbench(QMainWindow):
         self.splitter.addWidget(self.right)
 
     def apply_style(self) -> None:
-        colors = NIGHT if self.dark else Colors()
+        colors = Colors.themed(self.dark, self.font_size)
+        self.setStyleSheet(style(colors))
         self.lib.apply_colors(colors)
         self.editor.apply_colors(colors)
         self.materials.set_colors(colors)
-        self.setStyleSheet(style(colors))
-        if hasattr(self, "batches"):
-            self.render_rows()
+
+    def set_font_size(self, size: FontSize) -> None:
+        if self.font_size == size:
+            return
+        self.font_size = size
+        self.settings.setValue("fontSize", size.value)
+        self.apply_style()
+        dialog = self._active_settings_dialog
+        if dialog is not None and dialog.font_size != size:
+            dialog.set_font_size(size)
 
     def set_dark(self, dark: bool) -> None:
         if self.dark == dark:
@@ -297,6 +307,9 @@ class Workbench(QMainWindow):
         self.scroll.verticalScrollBar().setValue(0)
 
     def focus_changed(self, old: QWidget | None, new: QWidget | None) -> None:
+        # Opening appearance settings must not save or close the current draft.
+        if new is self.lib.settings_btn or self._active_settings_dialog is not None:
+            return
         if (not self.busy and old and new and self.editor.isAncestorOf(old)
                 and not self.right.isAncestorOf(new) and self.isAncestorOf(new)
                 and not self.creating):
@@ -597,8 +610,11 @@ class Workbench(QMainWindow):
         return SettingsDialog(
             self.services,
             dark=self.dark,
+            font_size=self.font_size,
+            on_font_size_changed=self.set_font_size,
             initial_section=page,
             on_theme_changed=self.set_dark,
+            before_data_action=self.flush,
             on_templates_changed=self._sync_templates_from_settings,
             update_context=self._update_context,
             trial=self._trial,
@@ -609,7 +625,7 @@ class Workbench(QMainWindow):
         if page in (SECTION_OVERVIEW, 0):
             self.open_overview()
             return
-        if not self.flush():
+        if self.busy:
             return
         dialog = self.create_settings_dialog(page)
         self._active_settings_dialog = dialog

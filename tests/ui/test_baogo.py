@@ -12,7 +12,7 @@ from PySide6.QtCore import QEventLoop, QMimeData, QPoint, QPointF, QTimer, Qt, Q
 from PySide6.QtGui import QColor, QDropEvent, QImage, QPainter, QPdfWriter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QInputDialog, QPushButton,
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QInputDialog, QMenu, QPushButton,
 )
 
 from reimbursement_manager.app import initialize_runtime_database
@@ -27,6 +27,7 @@ from reimbursement_manager.services.export_service import (
 from reimbursement_manager.services.invoice_service import parse_invoice
 from reimbursement_manager.services.workbench_service import WorkbenchService
 from reimbursement_manager.ui.workbench import media, windows_frame
+from reimbursement_manager.ui.workbench.chrome import FontSize
 from reimbursement_manager.ui.workbench.library import ALL, PENDING, ROLE
 from reimbursement_manager.ui.workbench.listing import material_tag
 from reimbursement_manager.ui.workbench.materials import MaterialTile
@@ -67,6 +68,12 @@ def test_title_row_tracks_panes_and_separates_controls(window: Workbench, width:
     bar = w.lib.bar
     assert w.windowTitle() == bar.brand.text() == "BaoGo"
     assert not bar.logo.pixmap().isNull()
+    logo = bar.logo.pixmap()
+    image = logo.toImage()
+    rows = [y for y in range(image.height())
+            if any(image.pixelColor(x, y).alpha() > 100 for x in range(image.width()))]
+    assert 22 <= (max(rows) - min(rows) + 1) / logo.devicePixelRatio() <= 24
+    assert abs(bar.logo.geometry().center().y() - bar.brand.geometry().center().y()) <= 1
     assert bar.brand_panel.width() == w.lib.rail.width()
     assert bar.tools.x() == w.right.x()
     assert abs(bar.search.geometry().center().x() - w.lib.middle.geometry().center().x()) <= 1
@@ -527,6 +534,111 @@ def test_home_overview_persistence_and_compact_layout(window: Workbench) -> None
         assert reopened.scope == ALL and reopened.dark and not reopened.lib.overview.isVisible()
         reopened.lib.overview_button.click()
         assert reopened.lib.overview.isVisible()
+    finally:
+        reopened.close()
+
+
+def test_batch_status_menu_and_independent_preflight(window: Workbench) -> None:
+    w = window
+    menus: list[list[tuple[str, bool]]] = []
+
+    def inspect_menu() -> None:
+        menu = QApplication.activePopupWidget()
+        if isinstance(menu, QMenu):
+            menus.append([(action.text(), action.isEnabled()) for action in menu.actions()])
+            menu.close()
+
+    QTimer.singleShot(0, inspect_menu)
+    w.lib.options.click()
+    assert menus.pop() == [("删除空批次", True)]
+    create(w)
+    QTimer.singleShot(0, inspect_menu)
+    w.lib.options.click()
+    assert menus.pop() == [("整批标记已提交", True)]
+    reviews: list[str] = []
+
+    def cancel_review() -> None:
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, QDialog):
+            reviews.append(dialog.windowTitle())
+            dialog.reject()
+
+    QTimer.singleShot(0, cancel_review)
+    w.lib.export_button.click()
+    assert reviews == ["核对批次导出"]
+    for status, expected in (
+        (ReimbursementStatus.SUBMITTED, ("整批标记已报销", True)),
+        (ReimbursementStatus.REIMBURSED, ("当前无整批可推进的步骤", False)),
+    ):
+        w.services.workflow.advance_batch(w.scope, status, allow_unready_submission=True)
+        w.reload(w.scope)
+        QTimer.singleShot(0, inspect_menu)
+        w.lib.options.click()
+        assert menus.pop() == [expected]
+
+
+def test_font_controls_keep_draft_and_restore_on_restart(window: Workbench, tmp_path: Path) -> None:
+    w, lib = window, window.lib
+    key = create(w, "记录仪", "12345.67")
+    w.switch(ALL)
+    w.editor.open_inline_edit()
+    w.editor.merchant.setText("未保存的商家")
+    QApplication.processEvents()
+    initial = lib.list.sizeHintForRow(0), w.editor.price.font().pixelSize()
+    grid = w.splitter.sizes()
+    visited: list[tuple[FontSize, int, int]] = []
+
+    def choose_sizes() -> None:
+        dialog = w._active_settings_dialog
+        if dialog is None:
+            return
+        for size in (FontSize.SMALL, FontSize.LARGE, FontSize.EXTRA_LARGE):
+            dialog.font_buttons[size].click()
+            QApplication.processEvents()
+            visited.append((w.font_size, lib.list.sizeHintForRow(0), w.editor.price.font().pixelSize()))
+        dialog.reset_font_button.click()
+        QApplication.processEvents()
+        visited.append((w.font_size, lib.list.sizeHintForRow(0), w.editor.price.font().pixelSize()))
+        dialog.font_buttons[FontSize.EXTRA_LARGE].click()
+        dialog.accept()
+
+    QTimer.singleShot(0, choose_sizes)
+    QTest.mouseClick(lib.settings_btn, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert visited == [
+        (FontSize.SMALL, initial[0], initial[1] - 1),
+        (FontSize.LARGE, initial[0] + 8, initial[1] + 2),
+        (FontSize.EXTRA_LARGE, initial[0] + 16, initial[1] + 4),
+        (FontSize.STANDARD, *initial),
+    ]
+    assert w.splitter.sizes() == grid and w.current_id == key
+    assert w.editor.editing and w.editor.dirty and w.editor.merchant.text() == "未保存的商家"
+    assert not w.services.items.get_item(key).merchant
+    assert lib.overview.values[ReimbursementStatus.COLLECTING].font().pixelSize() == 23
+    w.set_dark(True)
+    w.resize(780, 490)
+    w.splitter.setSizes([170, 300, 306])
+    settle()  # The scroll area relays width and height changes in separate layout passes.
+    assert w.editor.price.width() > w.editor.price.fontMetrics().horizontalAdvance("12345.67") + 20
+    assert lib.overview_button.geometry().right() < lib.header_frame.width()
+    assert w.editor.edit_card.rect().contains(w.editor.save.geometry())
+    w.editor.discard.click()
+    sample = png(tmp_path, "green")
+    w.expand(sample, "凭证预览")
+    w.proof.scale(1.25)
+    token = w.proof.canvas.token
+    w.set_font_size(FontSize.LARGE)
+    assert w.proof.path == sample and w.proof.zoom == 1.25 and w.proof.canvas.token == token
+    w.set_font_size(FontSize.EXTRA_LARGE)
+    w.collapse()
+    w.close()
+    reopened = Workbench(w.services, w.services.settings.paths.config_dir, trial=True)
+    try:
+        reopened.show()
+        QApplication.processEvents()
+        assert reopened.dark and reopened.font_size == FontSize.EXTRA_LARGE
+        assert reopened.editor.price.font().pixelSize() == initial[1] + 4
+        assert reopened.create_settings_dialog().font_buttons[FontSize.EXTRA_LARGE].isChecked()
     finally:
         reopened.close()
 

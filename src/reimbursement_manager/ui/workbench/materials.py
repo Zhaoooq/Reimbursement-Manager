@@ -17,7 +17,7 @@ from reimbursement_manager.domain import AttachmentHealth, ReimbursementStatus
 from reimbursement_manager.domain.enums import WarehouseReceiptChoice
 from reimbursement_manager.services.submission_readiness_service import supports_payment_merge
 from reimbursement_manager.services.workbench_service import Row, WorkbenchService
-from reimbursement_manager.ui.workbench.chrome import Colors
+from reimbursement_manager.ui.workbench.chrome import Colors, FlowLayout
 from reimbursement_manager.ui.workbench.editor import button, label
 from reimbursement_manager.ui.workbench.media import Canvas
 
@@ -64,17 +64,22 @@ class DashedEmptyCard(QPushButton):
         self._radius = radius
         self._drag_over = False
         self.setObjectName("emptyTile")
-        self.setFixedHeight(height)
+        self.setFixedHeight(height + colors.extra)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tooltip)
         self.setAccessibleName(accessible)
 
     def sizeHint(self) -> QSize:
-        return QSize(100, self._height)
+        return QSize(100, self._height + self._colors.extra)
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(80, self._height)
+        return QSize(80, self._height + self._colors.extra)
+
+    def set_colors(self, colors: Colors) -> None:
+        self._colors = colors
+        self.setFixedHeight(self._height + colors.extra)
+        self.update()
 
     def set_drag_over(self, active: bool) -> None:
         if self._drag_over != active:
@@ -106,11 +111,12 @@ class DashedEmptyCard(QPushButton):
         p.drawRoundedRect(rect, float(self._radius), float(self._radius))
 
         tf = QFont(self.font())
-        tf.setPixelSize(12)
+        tf.setPixelSize(c.px(12))
         tf.setWeight(QFont.Weight.DemiBold)
         p.setFont(tf)
         p.setPen(text_color)
-        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, self._label)
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter,
+                   QFontMetrics(tf).elidedText(self._label, Qt.TextElideMode.ElideRight, self.width() - 12))
         p.end()
 
 
@@ -221,7 +227,7 @@ class UploadedTileCard(QPushButton):
         self._missing = missing
         self._drag_over = False
         self.setObjectName("tile")
-        self.setFixedHeight(height)
+        self.setFixedHeight(height + colors.extra)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(card_accessible)
@@ -229,7 +235,7 @@ class UploadedTileCard(QPushButton):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
         inner = QVBoxLayout(self)
-        inner.setContentsMargins(7, 7, 7, 23)
+        inner.setContentsMargins(7, 7, 7, 23 + colors.extra)
         inner.setSpacing(0)
         if canvas is not None:
             inner.addWidget(canvas)
@@ -252,10 +258,16 @@ class UploadedTileCard(QPushButton):
         self.installEventFilter(self)
 
     def sizeHint(self) -> QSize:
-        return QSize(100, self._height)
+        return QSize(100, self._height + self._colors.extra)
 
     def minimumSizeHint(self) -> QSize:
-        return QSize(80, self._height)
+        return QSize(80, self._height + self._colors.extra)
+
+    def set_colors(self, colors: Colors) -> None:
+        self._colors = colors
+        self.setFixedHeight(self._height + colors.extra)
+        self.layout().setContentsMargins(7, 7, 7, 23 + colors.extra)
+        self.update()
 
     def set_drag_over(self, active: bool) -> None:
         if self._drag_over != active:
@@ -299,22 +311,23 @@ class UploadedTileCard(QPushButton):
 
         # Centered bottom caption
         cf = QFont(self.font())
-        cf.setPixelSize(11)
+        cf.setPixelSize(c.px(11))
         cf.setWeight(QFont.Weight.DemiBold)
         p.setFont(cf)
         cfm = QFontMetrics(cf)
-        cap_y = self.height() - 21
-        cap_h = 18
+        cap_y = self.height() - 21 - c.extra
+        cap_h = 18 + c.extra
 
         if self._show_check and not self._missing:
             check = " ✓"
-            text_w = cfm.horizontalAdvance(self._caption)
             check_w = cfm.horizontalAdvance(check)
+            caption = cfm.elidedText(self._caption, Qt.TextElideMode.ElideRight, self.width() - check_w - 12)
+            text_w = cfm.horizontalAdvance(caption)
             total_w = text_w + check_w
             start_x = int((self.width() - total_w) / 2.0)
             p.setPen(QColor(c.muted))
             p.drawText(QRect(start_x, cap_y, text_w + 1, cap_h),
-                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._caption)
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, caption)
             p.setPen(QColor(c.good))
             p.drawText(QRect(start_x + text_w, cap_y, check_w + 2, cap_h),
                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, check)
@@ -481,9 +494,15 @@ class Materials(QWidget):
         self._active_item_id: int | None = None
 
     def set_colors(self, colors: Colors) -> None:
+        theme_changed = colors.dark != self.colors.dark
         self.colors = colors
-        if self._last_bind is not None:
+        if theme_changed and self._last_bind is not None:
             self.bind(*self._last_bind)
+        else:
+            # Reflow captions in place so changing text size never reloads an image.
+            for card_type in (DashedEmptyCard, UploadedTileCard):
+                for card in self.content.findChildren(card_type):
+                    card.set_colors(colors)
 
     def _switch_group(self, index: int) -> None:
         self._active_group_idx = index
@@ -561,14 +580,12 @@ class Materials(QWidget):
             sec.addLayout(head)
 
             if group_count >= 2:
-                tabs = QHBoxLayout()
-                tabs.setSpacing(6)
+                tabs = FlowLayout()
                 for idx in range(group_count):
                     tab = button(f"分组 {idx + 1}", "groupTab")
                     tab.setProperty("active", idx == self._active_group_idx)
                     tab.clicked.connect(lambda _=False, g=idx: self._switch_group(g))
                     tabs.addWidget(tab)
-                tabs.addStretch()
                 sec.addLayout(tabs)
 
             tray = QFrame()

@@ -37,7 +37,7 @@ class BatchRowDelegate(QStyledItemDelegate):
         self.colors = Colors()
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
-        return QSize(120, 38)
+        return QSize(120, 38 + self.colors.extra)
 
     def paint(self, p: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         c = self.colors
@@ -74,7 +74,7 @@ class BatchRowDelegate(QStyledItemDelegate):
         if total > 0:
             frac = f"{done}/{total}"
             ff = QFont(p.font())
-            ff.setPixelSize(11)
+            ff.setPixelSize(c.px(11))
             ff.setWeight(QFont.Weight.DemiBold)
             p.setFont(ff)
             fw = QFontMetrics(ff).horizontalAdvance(frac)
@@ -84,7 +84,7 @@ class BatchRowDelegate(QStyledItemDelegate):
             right_edge -= fw + 8
 
         tf = QFont(p.font())
-        tf.setPixelSize(12)
+        tf.setPixelSize(c.px(12))
         tf.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Medium)
         p.setFont(tf)
         p.setPen(QColor(c.ink if selected or hovered else c.muted))
@@ -264,10 +264,11 @@ class Library(QObject):
         return super().eventFilter(watched, event)
 
     def _layout_header(self) -> None:
-        compact = self.header_frame.width() < 430
+        compact = self.header_frame.width() < 430 + self._colors.extra * 10
         batch = self.scope > 0
+        wrap = (batch and compact) or self.header_frame.width() < 270 + self._colors.extra * 6
         self.header_layout.setDirection(
-            QBoxLayout.Direction.TopToBottom if batch and compact else QBoxLayout.Direction.LeftToRight
+            QBoxLayout.Direction.TopToBottom if wrap else QBoxLayout.Direction.LeftToRight
         )
         self.add_button.setText("+ 建项" if compact else "+ 发票建项")
         inset = 12 if compact else 16
@@ -281,12 +282,19 @@ class Library(QObject):
 
     def apply_colors(self, colors: Colors) -> None:
         self._colors = colors
+        self.rail.setMinimumWidth(150 + colors.extra * 2)
+        self.add_batch.setFixedSize(20 + colors.extra, 20 + colors.extra)
+        self._layout_header()
+        self.overview.apply_colors(colors)
+        self.filters.fit_subtotal()
         self.bar.apply_colors(colors)
         self.pending.setIcon(rail_icon(colors.orange, lightning=True))
         self.all.setIcon(rail_icon(colors.ink))
         self.overview_button.setIcon(overview_icon(colors.muted))
         self.batch_delegate.colors = colors
         self.list.renderer.colors = colors
+        self.batches.doItemsLayout()
+        self.list.doItemsLayout()
         self.batches.viewport().update()
         self.list.viewport().update()
 

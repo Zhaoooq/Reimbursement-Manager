@@ -96,8 +96,9 @@ class TitleBar(QFrame):
         brand.setContentsMargins(16, 0, 0, 0)
         brand.setSpacing(8)
         self.logo = QLabel()
-        self.logo.setFixedSize(22, 22)
-        brand.addWidget(self.logo)
+        self.logo.setFixedSize(24, 24)
+        self.logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        brand.addWidget(self.logo, 0, Qt.AlignmentFlag.AlignVCenter)
         self.brand = QLabel("BaoGo")
         self.brand.setObjectName("brand")
         brand.addWidget(self.brand)
@@ -185,9 +186,11 @@ class TitleBar(QFrame):
         return None
 
     def apply_colors(self, colors: Colors) -> None:
+        self.setFixedHeight(40 + colors.extra)
+        self.search.setFixedHeight(28 + colors.extra)
         self.logo.setPixmap(
             titlebar_logo_pixmap(
-                22,
+                self.logo.width(),
                 dark=colors.dark,
                 bg_cut=colors.rail,
                 dpr=max(2.0, self.devicePixelRatioF()),

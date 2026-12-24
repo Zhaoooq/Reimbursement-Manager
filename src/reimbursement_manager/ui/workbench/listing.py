@@ -27,7 +27,7 @@ def style(c: Colors) -> str:
     QWidget {{
         color:{c.ink};
         font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;
-        font-size:13px;
+        font-size:{c.px(13)}px;
         background:transparent;
     }}
     QMainWindow, QDialog, QMessageBox {{ background:{c.paper}; }}
@@ -42,7 +42,7 @@ def style(c: Colors) -> str:
         padding:7px 16px;
         border-radius:6px;
         color:{c.ink};
-        font-size:12px;
+        font-size:{c.px(12)}px;
         font-weight:500;
     }}
     QMenu::item:selected, QComboBox QAbstractItemView::item:selected {{
@@ -97,8 +97,8 @@ def style(c: Colors) -> str:
         text-align:left;
         color:{c.muted};
         padding:0 0 0 7px;
-        min-height:34px;
-        font-size:13px;
+        min-height:{34 + c.extra}px;
+        font-size:{c.px(13)}px;
         font-weight:500;
     }}
     QPushButton#homeAll:checked {{
@@ -115,8 +115,8 @@ def style(c: Colors) -> str:
         color:{c.accent};
         border-radius:10px;
         padding:0 5px;
-        min-height:20px;
-        font-size:11px;
+        min-height:{20 + c.extra}px;
+        font-size:{c.px(11)}px;
         font-weight:700;
     }}
     QPushButton#toggleOverview {{
@@ -136,7 +136,7 @@ def style(c: Colors) -> str:
     QFrame#metricDot[status="reimbursed"] {{ background:{c.good}; }}
     QLabel#metricHeading, QLabel#subtotal {{
         color:{c.muted};
-        font-size:11px;
+        font-size:{c.px(11)}px;
         font-weight:500;
     }}
     QLabel#metricAmount {{ font-weight:700; }}
@@ -214,7 +214,7 @@ def style(c: Colors) -> str:
         border:1px solid {c.line};
         border-radius:7px;
         padding:5px 9px;
-        min-height:19px;
+        min-height:{19 + c.extra}px;
         color:{c.ink};
         selection-background-color:{c.orange};
         selection-color:#ffffff;
@@ -230,8 +230,8 @@ def style(c: Colors) -> str:
         border:1px solid {c.line};
         border-radius:8px;
         padding:3px 8px;
-        font-size:12px;
-        min-height:20px;
+        font-size:{c.px(12)}px;
+        min-height:{20 + c.extra}px;
     }}
     QLineEdit#search:focus {{
         border-color:{c.orange};
@@ -241,9 +241,9 @@ def style(c: Colors) -> str:
         border:1px solid transparent;
         border-radius:6px;
         padding:2px 5px;
-        font-size:16px;
+        font-size:{c.px(16)}px;
         font-weight:700;
-        min-height:24px;
+        min-height:{24 + c.extra}px;
         color:{c.ink};
     }}
     QLineEdit#inspTitle:hover {{
@@ -258,10 +258,10 @@ def style(c: Colors) -> str:
         border:1px solid {c.line};
         border-radius:7px;
         padding:5px 11px;
-        min-height:18px;
+        min-height:{18 + c.extra}px;
         background:{c.card};
         color:{c.ink};
-        font-size:12px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QPushButton:hover {{
@@ -279,9 +279,9 @@ def style(c: Colors) -> str:
         border-radius:7px;
         color:{c.muted};
         padding:0 10px;
-        min-height:28px;
-        max-height:30px;
-        font-size:12px;
+        min-height:{28 + c.extra}px;
+        max-height:{30 + c.extra}px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QPushButton#ghostBtn:hover {{
@@ -295,9 +295,9 @@ def style(c: Colors) -> str:
         border-radius:7px;
         color:#ffffff;
         padding:0 13px;
-        min-height:28px;
-        max-height:30px;
-        font-size:12px;
+        min-height:{28 + c.extra}px;
+        max-height:{30 + c.extra}px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QPushButton#tile, QPushButton#emptyTile {{
@@ -337,7 +337,7 @@ def style(c: Colors) -> str:
         border-radius:5px;
         padding:0;
         min-height:0;
-        font-size:15px;
+        font-size:{c.px(15)}px;
         font-weight:600;
         color:{c.subtle};
     }}
@@ -352,7 +352,7 @@ def style(c: Colors) -> str:
         padding:2px 6px;
         min-height:0;
         color:{c.subtle};
-        font-size:11px;
+        font-size:{c.px(11)}px;
         font-weight:600;
     }}
     QPushButton#link:hover {{
@@ -378,9 +378,9 @@ def style(c: Colors) -> str:
         border-radius:6px;
         color:{c.ink};
         padding:0 10px;
-        min-height:24px;
-        max-height:24px;
-        font-size:11px;
+        min-height:{24 + c.extra}px;
+        max-height:{24 + c.extra}px;
+        font-size:{c.px(11)}px;
         font-weight:600;
     }}
     QPushButton#ruleBtn:hover {{
@@ -390,9 +390,9 @@ def style(c: Colors) -> str:
     QPushButton#statusPill {{
         border-radius:11px;
         padding:0 9px;
-        min-height:22px;
-        max-height:22px;
-        font-size:11px;
+        min-height:{22 + c.extra}px;
+        max-height:{22 + c.extra}px;
+        font-size:{c.px(11)}px;
         font-weight:600;
     }}
     QPushButton#statusPill[status="collecting"] {{
@@ -421,9 +421,9 @@ def style(c: Colors) -> str:
         border:1px solid transparent;
         border-radius:9px;
         padding:0 8px;
-        min-height:19px;
-        max-height:19px;
-        font-size:11px;
+        min-height:{19 + c.extra}px;
+        max-height:{19 + c.extra}px;
+        font-size:{c.px(11)}px;
         font-weight:600;
     }}
     QPushButton#mergedBadge:hover {{
@@ -435,9 +435,9 @@ def style(c: Colors) -> str:
         border:1px solid {c.line};
         border-radius:11px;
         padding:0 9px;
-        min-height:22px;
-        max-height:22px;
-        font-size:11px;
+        min-height:{22 + c.extra}px;
+        max-height:{22 + c.extra}px;
+        font-size:{c.px(11)}px;
         font-weight:600;
     }}
     QPushButton#groupTab:hover {{
@@ -450,7 +450,7 @@ def style(c: Colors) -> str:
         border-color:{c.ink};
     }}
     QLabel#brand {{
-        font-size:16px;
+        font-size:{c.px(16)}px;
         font-weight:700;
         color:{c.ink};
     }}
@@ -458,47 +458,47 @@ def style(c: Colors) -> str:
         color:{c.muted};
     }}
     QLabel#railHead {{
-        font-size:11px;
+        font-size:{c.px(11)}px;
         font-weight:600;
         color:{c.subtle};
     }}
     QLabel#title {{
-        font-size:17px;
+        font-size:{c.px(17)}px;
         font-weight:700;
         color:{c.ink};
     }}
     QLabel#total {{
-        font-size:14px;
+        font-size:{c.px(14)}px;
         font-weight:700;
         color:{c.ink};
     }}
     QLabel#section {{
-        font-size:12px;
+        font-size:{c.px(12)}px;
         font-weight:700;
         color:{c.ink};
     }}
     QLabel#fieldLabel {{
-        font-size:11px;
+        font-size:{c.px(11)}px;
         font-weight:600;
         color:{c.subtle};
     }}
     QLabel#ruleText {{
-        font-size:12px;
+        font-size:{c.px(12)}px;
         font-weight:600;
         color:{c.amber_ink};
     }}
     QLabel#muted {{
         color:{c.muted};
-        font-size:12px;
+        font-size:{c.px(12)}px;
     }}
     QLabel#okay {{
         color:{c.good_ink};
-        font-size:12px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QLabel#error {{
         color:{c.accent};
-        font-size:12px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QLabel#hint {{
@@ -507,7 +507,7 @@ def style(c: Colors) -> str:
         border:1px solid {c.good_border};
         border-radius:8px;
         padding:6px 10px;
-        font-size:12px;
+        font-size:{c.px(12)}px;
     }}
     QScrollBar:vertical {{
         background:transparent;
@@ -516,7 +516,7 @@ def style(c: Colors) -> str:
     }}
     QScrollBar::handle:vertical {{
         background:{scroll_thumb};
-        min-height:28px;
+        min-height:{28 + c.extra}px;
         border-radius:3px;
     }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
@@ -588,18 +588,18 @@ class RowPainter(QStyledItemDelegate):
         # Measure whether title + extras comfortably fit on one line without truncating title.
         amount = money(row.item.total_amount_cents)
         af = QFont(font)
-        af.setPixelSize(13)
+        af.setPixelSize(self.colors.px(13))
         af.setWeight(QFont.Weight.DemiBold)
         amount_w = max(72, QFontMetrics(af).horizontalAdvance(amount) + 12)
         avail = width - 20 - 16 - 18 - 12 - amount_w - 16
         tf = QFont(font)
-        tf.setPixelSize(14)
+        tf.setPixelSize(self.colors.px(14))
         tf.setWeight(QFont.Weight.DemiBold)
         title_w = QFontMetrics(tf).horizontalAdvance(row.item.name)
 
         extras_w = 0
         pf = QFont(font)
-        pf.setPixelSize(11)
+        pf.setPixelSize(self.colors.px(11))
         pf.setWeight(QFont.Weight.DemiBold)
         pfm = QFontMetrics(pf)
         if has_qty:
@@ -609,13 +609,14 @@ class RowPainter(QStyledItemDelegate):
         return (title_w + extras_w + 8) > avail
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        extra = self.colors.extra
         if self.cross_batch:
-            return QSize(80, 62)
+            return QSize(80, 62 + extra * 2)
         row = self.rows.get(index.data(Qt.ItemDataRole.UserRole))
         view_w = option.widget.viewport().width() if option.widget else 420
         if row and self._layout_two_lines(row, view_w, option.font):
-            return QSize(80, 68)
-        return QSize(80, 52)
+            return QSize(80, 68 + extra * 2)
+        return QSize(80, 52 + extra)
 
     def paint(self, p: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
         row = self.rows.get(index.data(Qt.ItemDataRole.UserRole))
@@ -670,17 +671,19 @@ class RowPainter(QStyledItemDelegate):
         # Right-aligned tabular amount
         amount = money(item.total_amount_cents)
         af = QFont(p.font())
-        af.setPixelSize(13)
+        af.setPixelSize(self.colors.px(13))
         af.setWeight(QFont.Weight.DemiBold)
         p.setFont(af)
         afm = QFontMetrics(af)
         amount_w = max(68, afm.horizontalAdvance(amount) + 6)
         amount_x = int(card.right() - 14.0 - amount_w)
         p.setPen(QColor(c.ink if selected else c.muted))
-        narrow = bool(self.cross_batch) and r.width() < 430
+        extra = c.extra
+        two_lines = bool(self.cross_batch) or self._layout_two_lines(row, r.width(), p.font())
+        narrow = two_lines and r.width() < 430 + extra * 10
         amount_rect = QRect(amount_x, int(card.top()), amount_w, int(card.height()))
         if narrow:
-            amount_rect.setHeight(35)
+            amount_rect.setHeight(35 + extra)
         p.drawText(amount_rect,
                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, amount)
 
@@ -688,26 +691,24 @@ class RowPainter(QStyledItemDelegate):
         content_right = amount_x - 10
         avail_w = max(20, content_right - content_left)
 
-        two_lines = bool(self.cross_batch) or self._layout_two_lines(row, r.width(), p.font())
-
         # Title
         tf = QFont(p.font())
-        tf.setPixelSize(14)
+        tf.setPixelSize(self.colors.px(14))
         tf.setWeight(QFont.Weight.DemiBold if selected else QFont.Weight.Medium)
         p.setFont(tf)
         tfm = QFontMetrics(tf)
         p.setPen(QColor(c.ink))
 
         pf = QFont(p.font())
-        pf.setPixelSize(11)
+        pf.setPixelSize(self.colors.px(11))
         pf.setWeight(QFont.Weight.DemiBold)
         pfm = QFontMetrics(pf)
 
         if self.cross_batch:
             # Reserve a second line for the batch even when there are multiple exceptions.
             right = int(card.right() - 14) if narrow else content_right
-            ey = int(card.top() + (30 if narrow else 19))
-            eh = 19
+            ey = int(card.top() + (30 + extra if narrow else 19 + extra // 2))
+            eh = 19 + extra
             for pill_text, is_amber in reversed(pills):
                 pw = pfm.horizontalAdvance(pill_text) + 14
                 if right - pw < content_left + 60:
@@ -725,29 +726,31 @@ class RowPainter(QStyledItemDelegate):
             align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
             p.setFont(tf)
             p.setPen(QColor(c.ink))
-            p.drawText(QRect(content_left, int(card.top()) + 7, title_width, 20), align,
+            p.drawText(QRect(content_left, int(card.top()) + 7, title_width, 20 + extra), align,
                        tfm.elidedText(title, Qt.TextElideMode.ElideRight, title_width))
             subtitle = f"{self.cross_batch[item.batch_id]} · {STATUS[item.status]}"
             p.setFont(pf)
             p.setPen(QColor(c.muted))
-            p.drawText(QRect(content_left, int(card.top()) + 30, right - content_left, eh), align,
+            p.drawText(QRect(content_left, int(card.top()) + 30 + extra, right - content_left, eh), align,
                        pfm.elidedText(subtitle, Qt.TextElideMode.ElideRight, right - content_left))
             p.restore()
             return
         if two_lines:
-            line1_rect = QRect(content_left, int(card.top() + 9), avail_w, 22)
+            line1_rect = QRect(content_left, int(card.top() + 9), avail_w, 22 + extra)
             p.drawText(line1_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                        tfm.elidedText(item.name, Qt.TextElideMode.ElideRight, avail_w))
             ex = content_left
-            ey = int(card.top() + 36)
-            eh = 19
+            ey = int(card.top() + 36 + extra)
+            eh = 19 + extra
+            if narrow:
+                content_right = int(card.right() - 14)
         else:
             title_elided = tfm.elidedText(item.name, Qt.TextElideMode.ElideRight, avail_w)
             title_w = tfm.horizontalAdvance(title_elided)
             line_rect = QRect(content_left, int(card.top()), avail_w, int(card.height()))
             p.drawText(line_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title_elided)
             ex = content_left + title_w + 8
-            eh = 19
+            eh = 19 + extra
             ey = int(card.center().y() - eh / 2.0)
 
         # Draw optional qty and exception pills in the batch view.

@@ -4,9 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPaintEvent, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPaintEvent, QPen, QResizeEvent
 from PySide6.QtWidgets import (
-    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QSizePolicy, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -17,7 +17,7 @@ from reimbursement_manager.domain.pricing import WAREHOUSE_RECEIPT_REMINDER_CENT
 from reimbursement_manager.services.invoice_service import InvoiceHints
 from reimbursement_manager.services.workbench_service import ItemDraft
 from reimbursement_manager.ui.workbench.chrome import (
-    Colors, FlatComboBox, IconButton, more_icon, move_icon,
+    Colors, FlatComboBox, FlowLayout, IconButton, more_icon, move_icon,
 )
 
 
@@ -58,6 +58,7 @@ class SummaryRow(QPushButton):
 
     def set_colors(self, colors: Colors) -> None:
         self._colors = colors
+        self.setFixedHeight(26 + colors.extra)
         self.update()
 
     def set_summary(self, total: str, qty_note: str, parts: list[str]) -> None:
@@ -80,11 +81,11 @@ class SummaryRow(QPushButton):
             p.drawRoundedRect(rect, 6.0, 6.0)
 
         x = 5
-        right_limit = self.width() - (34 if hovered else 6)
+        right_limit = self.width() - (34 + c.extra if hovered else 6)
         cy = self.height() / 2.0
 
         bf = QFont(self.font())
-        bf.setPixelSize(13)
+        bf.setPixelSize(c.px(13))
         bf.setWeight(QFont.Weight.Bold)
         p.setFont(bf)
         bfm = QFontMetrics(bf)
@@ -95,7 +96,7 @@ class SummaryRow(QPushButton):
         x += tw + 5
 
         mf = QFont(self.font())
-        mf.setPixelSize(12)
+        mf.setPixelSize(c.px(12))
         mf.setWeight(QFont.Weight.Normal)
         p.setFont(mf)
         mfm = QFontMetrics(mf)
@@ -125,11 +126,11 @@ class SummaryRow(QPushButton):
 
         if hovered:
             hf = QFont(self.font())
-            hf.setPixelSize(11)
+            hf.setPixelSize(c.px(11))
             hf.setWeight(QFont.Weight.DemiBold)
             p.setFont(hf)
             p.setPen(QColor(c.subtle))
-            p.drawText(QRect(self.width() - 32, 0, 26, self.height()),
+            p.drawText(QRect(self.width() - 32 - c.extra, 0, 26 + c.extra, self.height()),
                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, "编辑")
         p.end()
 
@@ -188,8 +189,8 @@ class Editor(QWidget):
         card_layout.setContentsMargins(12, 11, 12, 11)
         card_layout.setSpacing(8)
 
-        amounts = QHBoxLayout()
-        amounts.setSpacing(6)
+        self.amounts = QHBoxLayout()
+        self.amounts.setSpacing(6)
         self.price = QLineEdit()
         self.price.setPlaceholderText("单价 ¥")
         self.price.setAccessibleName("单价")
@@ -201,10 +202,17 @@ class Editor(QWidget):
         self.quantity.setMaxLength(18)
         self.quantity.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.total = label("", "total")
-        for widget in (self.price, label("×", "muted"), self.quantity, label("=", "muted"), self.total):
-            amounts.addWidget(widget)
-        amounts.setStretch(0, 1)
-        card_layout.addLayout(amounts)
+        factors = QHBoxLayout()
+        factors.addWidget(self.price, 1)
+        factors.addWidget(label("×", "muted"))
+        factors.addWidget(self.quantity)
+        result = QHBoxLayout()
+        result.addStretch()
+        result.addWidget(label("=", "muted"))
+        result.addWidget(self.total)
+        self.amounts.addLayout(factors, 1)
+        self.amounts.addLayout(result)
+        card_layout.addLayout(self.amounts)
 
         self.merchant = QLineEdit()
         self.merchant.setPlaceholderText("商家")
@@ -267,9 +275,7 @@ class Editor(QWidget):
         self.extra.hide()
         card_layout.addWidget(self.extra)
 
-        actions = QHBoxLayout()
-        actions.setSpacing(6)
-        actions.addStretch()
+        actions = FlowLayout(h_spacing=6, v_spacing=6)
         self.discard = button("取消", "ghostBtn")
         self.save = button("完成", "primary")
         self.again = button("保存并继续", "primary")
@@ -315,11 +321,26 @@ class Editor(QWidget):
 
     def apply_colors(self, colors: Colors) -> None:
         self._colors = colors
+        self.notes.setFixedHeight(64 + colors.extra * 2)
         self.move_btn.setIcon(move_icon(colors.muted))
         self.more.setIcon(more_icon(colors.muted))
         self.summary.set_colors(colors)
         self.template.set_colors(colors)
         self.receipt.set_colors(colors)
+        self._fit_fields()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._fit_fields()
+
+    def _fit_fields(self) -> None:
+        # Leave enough room for a full unit price before showing the total inline.
+        compact = self.width() < 260 + self._colors.extra * 9
+        self.amounts.setDirection(
+            QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+        )
+        default = self.defaults.get(self.template.currentData(), "原清单")
+        self.receipt.setItemText(0, f"模板 · {default}" if compact else f"跟随模板 · {default}")
 
     def _on_title_return(self) -> None:
         if self.item is None:
@@ -453,7 +474,7 @@ class Editor(QWidget):
         self.save.setVisible(self.dirty or self.item is None or self.editing)
         tpl_id = self.template.currentData()
         tpl_default = self.defaults.get(tpl_id, "原清单")
-        self.receipt.setItemText(0, "跟随模板 · " + tpl_default)
+        self._fit_fields()
         try:
             price, qty, total = self.draft().amounts(self.item)
         except ValueError:

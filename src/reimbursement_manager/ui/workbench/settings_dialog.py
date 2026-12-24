@@ -65,7 +65,7 @@ from reimbursement_manager.ui.windows.update_dialog import (
 from reimbursement_manager.ui.workbench.chrome import (
     Colors,
     FlowLayout,
-    NIGHT,
+    FontSize,
     brand_logo_pixmap,
     draw_layers,
     draw_sliders,
@@ -118,7 +118,7 @@ def settings_dialog_style(c: Colors) -> str:
     QWidget {{
         color:{c.ink};
         font-family:{_FONT_STACK};
-        font-size:13px;
+        font-size:{c.px(13)}px;
         background:transparent;
     }}
     QDialog, QDialog#settingsDialog, QDialog#templateEditorDialog,
@@ -126,7 +126,7 @@ def settings_dialog_style(c: Colors) -> str:
         background:{c.soft};
         color:{c.ink};
         font-family:{_FONT_STACK};
-        font-size:13px;
+        font-size:{c.px(13)}px;
     }}
     QFrame#settingsRail {{
         background:{c.rail};
@@ -176,49 +176,49 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:8px;
     }}
     QLabel#railBrand {{
-        font-size:13px;
+        font-size:{c.px(13)}px;
         font-weight:700;
         color:{c.ink};
     }}
     QLabel#railVersion {{
-        font-size:11px;
+        font-size:{c.px(11)}px;
         color:{c.subtle};
     }}
     QLabel#pageHeading {{
-        font-size:18px;
+        font-size:{c.px(18)}px;
         font-weight:700;
         color:{c.ink};
     }}
     QLabel#pageSubheading {{
-        font-size:12px;
+        font-size:{c.px(12)}px;
         color:{c.muted};
     }}
     QLabel#groupHeading {{
-        font-size:11px;
+        font-size:{c.px(11)}px;
         font-weight:700;
         color:{c.subtle};
     }}
     QLabel#rowTitle, QLabel#cardTitle {{
-        font-size:14px;
+        font-size:{c.px(14)}px;
         font-weight:600;
         color:{c.ink};
     }}
     QLabel#rowDesc {{
-        font-size:12px;
+        font-size:{c.px(12)}px;
         color:{c.muted};
     }}
     QLabel#fieldLabel {{
-        font-size:12px;
+        font-size:{c.px(12)}px;
         font-weight:600;
         color:{c.muted};
     }}
     QLabel#dialogTitle {{
-        font-size:16px;
+        font-size:{c.px(16)}px;
         font-weight:700;
         color:{c.ink};
     }}
     QLabel#dialogHint {{
-        font-size:12px;
+        font-size:{c.px(12)}px;
         color:{c.muted};
     }}
     QLabel#inlineError {{
@@ -227,7 +227,7 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:8px;
         color:{danger_ink};
         padding:7px 11px;
-        font-size:12px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QLabel#resultBanner {{
@@ -236,7 +236,7 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:8px;
         color:{c.good_ink};
         padding:8px 11px;
-        font-size:12px;
+        font-size:{c.px(12)}px;
     }}
     QLabel#pathPill {{
         background:{path_bg};
@@ -244,7 +244,7 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:6px;
         color:{c.muted};
         padding:4px 9px;
-        font-size:12px;
+        font-size:{c.px(12)}px;
     }}
     QLabel#reqPill {{
         background:{c.cool};
@@ -252,7 +252,7 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:6px;
         color:{c.good_ink};
         padding:2px 8px;
-        font-size:11px;
+        font-size:{c.px(11)}px;
         font-weight:600;
     }}
     QLabel#optPill {{
@@ -261,7 +261,7 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:6px;
         color:{opt_pill_ink};
         padding:2px 8px;
-        font-size:11px;
+        font-size:{c.px(11)}px;
         font-weight:500;
     }}
     QLabel#defaultPill {{
@@ -270,13 +270,13 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:6px;
         color:{c.accent};
         padding:2px 7px;
-        font-size:11px;
+        font-size:{c.px(11)}px;
         font-weight:600;
     }}
     QLabel#statusTag {{
         border-radius:6px;
         padding:2px 7px;
-        font-size:11px;
+        font-size:{c.px(11)}px;
         font-weight:600;
     }}
     QLabel#statusTag[status="collecting"] {{
@@ -300,12 +300,12 @@ def settings_dialog_style(c: Colors) -> str:
         border:1px solid {opt_pill_border};
     }}
     QLabel#metricLabel {{
-        font-size:12px;
+        font-size:{c.px(12)}px;
         font-weight:600;
         color:{c.muted};
     }}
     QLabel#metricValue {{
-        font-size:20px;
+        font-size:{c.px(20)}px;
         font-weight:700;
         color:{c.ink};
     }}
@@ -316,16 +316,16 @@ def settings_dialog_style(c: Colors) -> str:
         color:{c.accent};
     }}
     QLabel#metricFootnote {{
-        font-size:11px;
+        font-size:{c.px(11)}px;
         color:{c.subtle};
     }}
     QLabel#tabularAmount {{
-        font-size:13px;
+        font-size:{c.px(13)}px;
         font-weight:600;
         color:{c.ink};
     }}
     QLabel#batchProgressText {{
-        font-size:12px;
+        font-size:{c.px(12)}px;
         color:{c.muted};
     }}
     QLineEdit, QTextEdit {{
@@ -338,7 +338,7 @@ def settings_dialog_style(c: Colors) -> str:
         selection-color:#ffffff;
     }}
     QLineEdit {{
-        min-height:20px;
+        min-height:{20 + c.extra}px;
     }}
     QLineEdit:hover, QTextEdit:hover {{
         border-color:{c.subtle};
@@ -352,8 +352,8 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:8px;
         color:{sec_text};
         padding:0 12px;
-        min-height:30px;
-        font-size:12px;
+        min-height:{30 + c.extra}px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QPushButton:hover {{
@@ -371,8 +371,8 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:8px;
         color:#ffffff;
         padding:0 15px;
-        min-height:32px;
-        font-size:12px;
+        min-height:{32 + c.extra}px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QPushButton#primaryBtn:hover, QPushButton#primaryButton:hover {{
@@ -391,8 +391,8 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:8px;
         color:{sec_text};
         padding:0 12px;
-        min-height:30px;
-        font-size:12px;
+        min-height:{30 + c.extra}px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QPushButton#secondaryBtn:hover, QPushButton#secondaryButton:hover {{
@@ -405,8 +405,8 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:8px;
         color:{danger_ghost_ink};
         padding:0 11px;
-        min-height:30px;
-        font-size:12px;
+        min-height:{30 + c.extra}px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QPushButton#ghostDangerBtn:hover {{
@@ -425,8 +425,8 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:8px;
         color:{danger_ink};
         padding:0 12px;
-        min-height:30px;
-        font-size:12px;
+        min-height:{30 + c.extra}px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QPushButton#dangerBtn:hover {{
@@ -445,9 +445,9 @@ def settings_dialog_style(c: Colors) -> str:
         border-radius:6px;
         color:{c.muted};
         padding:0 12px;
-        min-height:26px;
-        max-height:26px;
-        font-size:12px;
+        min-height:{26 + c.extra}px;
+        max-height:{26 + c.extra}px;
+        font-size:{c.px(12)}px;
         font-weight:600;
     }}
     QPushButton#segmentBtn:hover {{
@@ -458,16 +458,31 @@ def settings_dialog_style(c: Colors) -> str:
         border:1px solid {c.line};
         color:{c.ink};
     }}
+    QPushButton#segmentBtn[sizeOption="true"] {{
+        padding:0 8px;
+    }}
+    QPushButton#resetFont {{
+        border:0;
+        color:{c.muted};
+        font-size:{c.px(12)}px;
+        padding:4px 0;
+    }}
+    QPushButton#resetFont:hover {{ color:{c.orange}; }}
+    QPushButton#resetFont:disabled {{ color:{c.subtle}; }}
+    QPushButton#segmentBtn:focus, QPushButton#resetFont:focus {{
+        border:1px solid {c.orange};
+        border-radius:6px;
+    }}
     QPushButton#requiredToggle {{
         background:{opt_pill_bg};
         border:1px solid {opt_pill_border};
         border-radius:6px;
         color:{opt_pill_ink};
         padding:0 10px;
-        min-height:24px;
-        max-height:24px;
+        min-height:{24 + c.extra}px;
+        max-height:{24 + c.extra}px;
         min-width:52px;
-        font-size:11px;
+        font-size:{c.px(11)}px;
         font-weight:600;
     }}
     QPushButton#requiredToggle:checked {{
@@ -506,7 +521,7 @@ def settings_dialog_style(c: Colors) -> str:
     }}
     QScrollBar::handle:vertical {{
         background:{scroll_thumb};
-        min-height:28px;
+        min-height:{28 + c.extra}px;
         border-radius:3px;
     }}
     QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
@@ -562,6 +577,7 @@ class SettingsNavButton(QPushButton):
 
     def set_colors(self, colors: Colors) -> None:
         self._colors = colors
+        self.setFixedHeight(36 + colors.extra)
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -598,7 +614,7 @@ class SettingsNavButton(QPushButton):
             draw_sliders(p, icon_rect, icon_color)
 
         tf = QFont(self.font())
-        tf.setPixelSize(13)
+        tf.setPixelSize(c.px(13))
         tf.setWeight(QFont.Weight.DemiBold if checked else QFont.Weight.Medium)
         p.setFont(tf)
         p.setPen(QColor(c.ink if checked or hovered else c.muted))
@@ -614,7 +630,7 @@ class CrispCheckBox(QCheckBox):
         super().__init__(text)
         self._colors = colors
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumHeight(24)
+        self.setMinimumHeight(24 + colors.extra)
 
     def set_colors(self, colors: Colors) -> None:
         self._colors = colors
@@ -622,7 +638,7 @@ class CrispCheckBox(QCheckBox):
 
     def sizeHint(self) -> QSize:
         fm = QFontMetrics(self.font())
-        return QSize(26 + fm.horizontalAdvance(self.text()) + 6, 26)
+        return QSize(26 + fm.horizontalAdvance(self.text()) + 6, 26 + self._colors.extra)
 
     def paintEvent(self, event: QPaintEvent) -> None:
         p = QPainter(self)
@@ -648,12 +664,13 @@ class CrispCheckBox(QCheckBox):
             p.drawRoundedRect(box, 4.5, 4.5)
 
         tf = QFont(self.font())
-        tf.setPixelSize(13)
+        tf.setPixelSize(c.px(13))
         tf.setWeight(QFont.Weight.DemiBold if checked else QFont.Weight.Normal)
         p.setFont(tf)
         p.setPen(QColor(c.ink if checked else c.muted))
         text_rect = QRect(26, 0, max(0, self.width() - 28), self.height())
-        p.drawText(text_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.text())
+        text = QFontMetrics(tf).elidedText(self.text(), Qt.TextElideMode.ElideRight, text_rect.width())
+        p.drawText(text_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
         p.end()
 
 
@@ -724,7 +741,7 @@ class NewMaterialTypeV3Dialog(QDialog):
         desc_lbl.setObjectName("fieldLabel")
         body_layout.addWidget(desc_lbl)
         self.description_input = QTextEdit()
-        self.description_input.setFixedHeight(58)
+        self.description_input.setFixedHeight(58 + colors.extra)
         self.description_input.setPlaceholderText("简述该材料的用途或采集要求")
         body_layout.addWidget(self.description_input)
 
@@ -838,7 +855,7 @@ class TemplateEditorV3Dialog(QDialog):
             (template.description or "") if template is not None else ""
         )
         self.description_input.setPlaceholderText("简述此模板的适用场景")
-        self.description_input.setFixedHeight(48)
+        self.description_input.setFixedHeight(48 + colors.extra)
         body_layout.addWidget(self.description_input)
 
         mat_header = QHBoxLayout()
@@ -850,7 +867,7 @@ class TemplateEditorV3Dialog(QDialog):
         self.add_material_type_button = QPushButton("+ 新增材料类型")
         self.add_material_type_button.setObjectName("secondaryBtn")
         self.add_material_type_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.add_material_type_button.setFixedHeight(28)
+        self.add_material_type_button.setFixedHeight(28 + colors.extra)
         self.add_material_type_button.clicked.connect(self._add_custom_material_type)
         mat_header.addWidget(self.add_material_type_button)
         body_layout.addLayout(mat_header)
@@ -927,9 +944,9 @@ class TemplateEditorV3Dialog(QDialog):
         row.setSpacing(8)
 
         included = CrispCheckBox(material_type.name, self._colors)
+        included.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         included.setChecked(checked)
-        if material_type.description:
-            included.setToolTip(material_type.description)
+        included.setToolTip("\n".join(filter(None, (material_type.name, material_type.description))))
 
         req_btn = QPushButton("必需" if required else "可选")
         req_btn.setObjectName("requiredToggle")
@@ -1038,8 +1055,11 @@ class SettingsDialog(QDialog):
         services: WorkbenchService,
         *,
         dark: bool = False,
+        font_size: FontSize = FontSize.STANDARD,
         initial_section: int | str = SECTION_SETTINGS,
         on_theme_changed: Callable[[bool], None] | None = None,
+        on_font_size_changed: Callable[[FontSize], None] | None = None,
+        before_data_action: Callable[[], bool] | None = None,
         on_templates_changed: Callable[[], None] | None = None,
         update_context: UpdateContext | None = None,
         trial: bool = False,
@@ -1048,8 +1068,11 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.services = services
         self._dark = dark
-        self._colors = NIGHT if dark else Colors()
+        self.font_size = font_size
+        self._colors = Colors.themed(dark, font_size)
         self._on_theme_changed = on_theme_changed
+        self._on_font_size_changed = on_font_size_changed
+        self._before_data_action = before_data_action
         self._on_templates_changed = on_templates_changed
         self._update_context = update_context
         self._trial = trial
@@ -1142,7 +1165,7 @@ class SettingsDialog(QDialog):
 
     def apply_theme(self, dark: bool) -> None:
         self._dark = dark
-        self._colors = NIGHT if dark else Colors()
+        self._colors = Colors.themed(dark, self.font_size)
         self.setStyleSheet(settings_dialog_style(self._colors))
         dpr = max(2.0, self.devicePixelRatioF())
         self.brand_logo.setPixmap(
@@ -1152,6 +1175,21 @@ class SettingsDialog(QDialog):
         for btn in self.nav_buttons.values():
             btn.set_colors(self._colors)
         self._sync_theme_segment()
+        for size, button in self.font_buttons.items():
+            active = size == self.font_size
+            button.setChecked(active)
+            button.setProperty("active", "true" if active else "false")
+            _repolish(button)
+        self.reset_font_button.setEnabled(self.font_size != FontSize.STANDARD)
+
+    def set_font_size(self, size: FontSize) -> None:
+        if size == self.font_size:
+            self.font_buttons[size].setChecked(True)
+            return
+        self.font_size = size
+        self.apply_theme(self._dark)
+        if self._on_font_size_changed is not None:
+            self._on_font_size_changed(size)
 
     def _switch_theme(self, dark: bool) -> None:
         if dark == self._dark:
@@ -1190,6 +1228,7 @@ class SettingsDialog(QDialog):
         title = QLabel("材料模板")
         title.setObjectName("pageHeading")
         subtitle = QLabel("管理新建报销物品时自动生成的材料清单")
+        subtitle.setWordWrap(True)
         subtitle.setObjectName("pageSubheading")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -1270,9 +1309,8 @@ class SettingsDialog(QDialog):
         left = QVBoxLayout()
         left.setSpacing(7)
 
-        title_row = QHBoxLayout()
+        title_row = FlowLayout(h_spacing=8, v_spacing=4)
         title_row.setContentsMargins(0, 0, 0, 0)
-        title_row.setSpacing(8)
         name_lbl = QLabel(template.name)
         name_lbl.setObjectName("cardTitle")
         title_row.addWidget(name_lbl)
@@ -1290,7 +1328,6 @@ class SettingsDialog(QDialog):
         count_lbl = QLabel(" · ".join(summary_parts))
         count_lbl.setObjectName("optPill")
         title_row.addWidget(count_lbl)
-        title_row.addStretch()
         left.addLayout(title_row)
 
         if template.description:
@@ -1330,7 +1367,16 @@ class SettingsDialog(QDialog):
         layout.addLayout(actions, 0)
         return card
 
+    def _ready_for_data_action(self) -> bool:
+        """Defer workbench validation until an action depends on saved data."""
+        if self._before_data_action is None or self._before_data_action():
+            return True
+        QMessageBox.warning(self, "物品尚未保存", "请先返回工作台，完成保存或取消当前编辑。")
+        return False
+
     def _open_template_editor(self, template_id: int | None) -> None:
+        if not self._ready_for_data_action():
+            return
         try:
             template = (
                 self.services.templates.get_template(template_id)
@@ -1356,6 +1402,8 @@ class SettingsDialog(QDialog):
             self._notify_templates_changed()
 
     def _delete_template(self, template_id: int, name: str) -> None:
+        if not self._ready_for_data_action():
+            return
         linked_count = sum(
             1 for row in self.services.list_rows().values()
             if row.item.template_id == template_id
@@ -1426,7 +1474,7 @@ class SettingsDialog(QDialog):
         appearance_card.setObjectName("settingsCard")
         app_layout = QVBoxLayout(appearance_card)
         app_layout.setContentsMargins(16, 12, 16, 12)
-        app_layout.setSpacing(0)
+        app_layout.setSpacing(10)
 
         theme_row = QHBoxLayout()
         theme_row.setSpacing(12)
@@ -1434,10 +1482,7 @@ class SettingsDialog(QDialog):
         theme_meta.setSpacing(2)
         theme_title = QLabel("界面外观")
         theme_title.setObjectName("rowTitle")
-        theme_desc = QLabel("实时切换清爽浅色或深海暗色，主工作台同步生效")
-        theme_desc.setObjectName("rowDesc")
         theme_meta.addWidget(theme_title)
-        theme_meta.addWidget(theme_desc)
         theme_row.addLayout(theme_meta, 1)
 
         seg_frame = QFrame()
@@ -1457,6 +1502,38 @@ class SettingsDialog(QDialog):
         seg_layout.addWidget(self.dark_theme_btn)
         theme_row.addWidget(seg_frame, 0, Qt.AlignmentFlag.AlignVCenter)
         app_layout.addLayout(theme_row)
+        app_layout.addWidget(_divider())
+        size_row = QHBoxLayout()
+        size_row.setSpacing(10)
+        size_title = QLabel("界面字号")
+        size_title.setObjectName("rowTitle")
+        size_row.addWidget(size_title)
+        self.reset_font_button = QPushButton("恢复默认")
+        self.reset_font_button.setObjectName("resetFont")
+        self.reset_font_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.reset_font_button.clicked.connect(lambda: self.set_font_size(FontSize.STANDARD))
+        size_row.addWidget(self.reset_font_button)
+        size_row.addStretch()
+        size_bar = QFrame()
+        size_bar.setObjectName("segmentedBar")
+        size_bar.setAccessibleName("界面字号")
+        choices = QHBoxLayout(size_bar)
+        choices.setContentsMargins(3, 3, 3, 3)
+        choices.setSpacing(2)
+        self.font_buttons: dict[FontSize, QPushButton] = {}
+        for size, text in ((FontSize.SMALL, "小"), (FontSize.STANDARD, "标准"),
+                           (FontSize.LARGE, "大"), (FontSize.EXTRA_LARGE, "特大")):
+            option = QPushButton(text)
+            option.setObjectName("segmentBtn")
+            option.setProperty("sizeOption", True)
+            option.setAccessibleName(f"界面字号 · {text}")
+            option.setCheckable(True)
+            option.setCursor(Qt.CursorShape.PointingHandCursor)
+            option.clicked.connect(lambda _checked=False, value=size: self.set_font_size(value))
+            self.font_buttons[size] = option
+            choices.addWidget(option)
+        size_row.addWidget(size_bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        app_layout.addLayout(size_row)
         layout.addWidget(appearance_card)
 
         # ── Group 2: Storage & Backup ──
@@ -1478,6 +1555,7 @@ class SettingsDialog(QDialog):
         archive_title.setObjectName("rowTitle")
         archive_desc = QLabel("所有上传的发票、截图与实物照片均按批次整理保存在此目录")
         archive_desc.setObjectName("rowDesc")
+        archive_desc.setWordWrap(True)
         archive_meta.addWidget(archive_title)
         archive_meta.addWidget(archive_desc)
         archive_top.addLayout(archive_meta, 1)
@@ -1608,11 +1686,11 @@ class SettingsDialog(QDialog):
         if self._trial:
             trial_pill = QLabel("独立试用版")
             trial_pill.setObjectName("defaultPill")
-            trial_pill.setFixedHeight(24)
+            trial_pill.setMinimumHeight(24)
             badges.addWidget(trial_pill, 0, Qt.AlignmentFlag.AlignVCenter)
         self.application_version_label = QLabel(f"v{__version__}")
         self.application_version_label.setObjectName("optPill")
-        self.application_version_label.setFixedHeight(24)
+        self.application_version_label.setMinimumHeight(24)
         badges.addWidget(self.application_version_label, 0, Qt.AlignmentFlag.AlignVCenter)
         about_row.addLayout(badges, 0)
         about_layout.addLayout(about_row)
@@ -1632,6 +1710,7 @@ class SettingsDialog(QDialog):
             update_title.setObjectName("rowTitle")
             update_desc = QLabel("更新仅替换程序文件，数据库与归档附件不受影响")
             update_desc.setObjectName("rowDesc")
+            update_desc.setWordWrap(True)
             update_meta.addWidget(update_title)
             update_meta.addWidget(update_desc)
             update_row.addLayout(update_meta, 1)
@@ -1688,6 +1767,8 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "无法打开目录", "打开目录失败，请稍后重试。")
 
     def _backup_database(self) -> None:
+        if not self._ready_for_data_action():
+            return
         backup_dir = QFileDialog.getExistingDirectory(self, "选择数据库备份目录")
         if not backup_dir:
             return
@@ -1706,6 +1787,8 @@ class SettingsDialog(QDialog):
         self.backup_result_label.show()
 
     def _restore_database(self) -> None:
+        if not self._ready_for_data_action():
+            return
         backup_db_path, _ = QFileDialog.getOpenFileName(
             self, "选择数据库备份", "", "SQLite Database (*.db)"
         )
@@ -1774,6 +1857,8 @@ class SettingsDialog(QDialog):
 
     def _check_for_update(self) -> None:
         if self._update_context is None or self._check_worker is not None or self._download_dialog is not None:
+            return
+        if not self._ready_for_data_action():
             return
         if self.check_update_button is not None:
             self.check_update_button.setEnabled(False)

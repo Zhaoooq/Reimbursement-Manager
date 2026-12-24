@@ -1,7 +1,8 @@
 """Shared visual tokens, vector icon painters, and frameless/flat controls for BaoGo v2."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from enum import StrEnum
 
 from PySide6.QtCore import QByteArray, QPoint, QPointF, QRect, QRectF, QSize, Qt
 from PySide6.QtGui import (
@@ -13,8 +14,29 @@ from PySide6.QtWidgets import (
 )
 
 
+class FontSize(StrEnum):
+    """Offsets are Qt logical pixels. Qt handles the device scale independently."""
+
+    SMALL = "small"
+    STANDARD = "standard"
+    LARGE = "large"
+    EXTRA_LARGE = "extra_large"
+
+    @property
+    def offset(self) -> int:
+        return {self.SMALL: -1, self.STANDARD: 0, self.LARGE: 2, self.EXTRA_LARGE: 4}[self]
+
+    @classmethod
+    def from_setting(cls, value: object) -> FontSize:
+        try:
+            return cls(value)
+        except ValueError:
+            return cls.STANDARD
+
+
 @dataclass(frozen=True)
 class Colors:
+    font_size: FontSize = FontSize.STANDARD
     ink: str = "#0f172a"
     muted: str = "#475569"
     subtle: str = "#94a3b8"
@@ -47,6 +69,18 @@ class Colors:
     thumb_bg: str = "#eef2f6"
     thumb_paper: str = "#ffffff"
     dark: bool = False
+
+    @classmethod
+    def themed(cls, dark: bool, font_size: FontSize) -> Colors:
+        return replace(NIGHT if dark else cls(), font_size=font_size)
+
+    def px(self, base: int) -> int:
+        return base + self.font_size.offset
+
+    @property
+    def extra(self) -> int:
+        """Extra line height for larger glyphs. Preserve small controls' hit areas."""
+        return max(0, self.font_size.offset) * 2
 
 
 NIGHT = Colors(
@@ -119,7 +153,9 @@ APP_ICON_SQUIRCLE_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 
   </g>
 </svg>"""
 
-_TITLEBAR_GLYPH_SVG_TEMPLATE = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+# The frameless artwork occupies x=16…53, y=11…52 in the original 64-unit icon.
+# Center that artwork independently of the app icon's rounded-square margins.
+_TITLEBAR_GLYPH_SVG_TEMPLATE = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="12.5 10 44 44" fill="none">
   <defs>
     <linearGradient id="tl" x1="28" y1="44" x2="50" y2="28" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#0D9488"/>
@@ -593,6 +629,7 @@ class FlatComboBox(QComboBox):
 
     def set_colors(self, colors: Colors) -> None:
         self._colors = colors
+        self.setFixedHeight(31 + colors.extra)
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -610,7 +647,7 @@ class FlatComboBox(QComboBox):
         p.drawRoundedRect(rect, 7.0, 7.0)
 
         tf = QFont(self.font())
-        tf.setPixelSize(12)
+        tf.setPixelSize(c.px(12))
         p.setFont(tf)
         p.setPen(QColor(c.ink if self.isEnabled() else c.subtle))
         text_rect = QRect(9, 0, max(0, self.width() - 28), self.height())
@@ -630,7 +667,7 @@ class FlatComboBox(QComboBox):
 
 
 class FlowLayout(QLayout):
-    """Compact wrapping horizontal flow layout for material requirement pills."""
+    """Wrap controls onto additional lines while preserving their hit areas."""
 
     def __init__(
         self,
@@ -697,6 +734,8 @@ class FlowLayout(QLayout):
         y = effective.y()
         line_height = 0
         for item in self._items:
+            if item.isEmpty():
+                continue
             hint = item.sizeHint()
             next_x = x + hint.width() + self._h_spacing
             if next_x - self._h_spacing > effective.right() + 1 and line_height > 0:

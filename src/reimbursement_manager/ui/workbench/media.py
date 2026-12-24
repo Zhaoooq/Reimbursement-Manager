@@ -8,10 +8,10 @@ from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QImage, QImageReader, QPixmap
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from reimbursement_manager.ui.workbench.chrome import Colors, mini_placeholder_pixmap
+from reimbursement_manager.ui.workbench.chrome import Colors, FlowLayout, mini_placeholder_pixmap
 
 logger = logging.getLogger(__name__)
 
@@ -137,8 +137,7 @@ class ProofView(QWidget):
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
         layout.addWidget(self.heading)
-        bar = QHBoxLayout()
-        bar.setSpacing(6)
+        bar = FlowLayout()
         layout.addLayout(bar)
         self.previous = QPushButton("上一页")
         self.next = QPushButton("下一页")
@@ -147,7 +146,6 @@ class ProofView(QWidget):
         self.next.clicked.connect(lambda: self.turn(1))
         for widget in (self.previous, self.counter, self.next):
             bar.addWidget(widget)
-        bar.addStretch()
         for text, action in (("－", lambda: self.scale(0.8)), ("＋", lambda: self.scale(1.25)),
                              ("打开原件", self.open_file.emit), ("收起 Esc", self.back.emit)):
             btn = QPushButton(text)

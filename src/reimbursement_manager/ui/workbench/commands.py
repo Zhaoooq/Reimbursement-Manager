@@ -61,7 +61,6 @@ class Commands:
                     menu.addAction(action)
             if not menu.actions():
                 menu.addAction("当前无整批可推进的步骤").setEnabled(False)
-            menu.addAction("导出批次…")
         selected = menu.exec(self.w.lib.options.mapToGlobal(self.w.lib.options.rect().bottomLeft()))
         if not selected:
             return
@@ -69,8 +68,6 @@ class Commands:
             if self.confirm("删除空批次", f"确认删除「{self.w.batches[batch_id].name}」？"):
                 self.s.batches.delete_batch(batch_id)
                 self.w.reload(ALL)
-        elif selected.text() == "导出批次…":
-            self.export(batch_id)
         else:
             self.advance(batch_id, True, selected.text())
 
