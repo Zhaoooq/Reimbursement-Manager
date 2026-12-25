@@ -24,8 +24,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from reimbursement_manager.config.portable import program_executable
 from reimbursement_manager.services.update_service import (
-    EXECUTABLE_NAME,
     LATEST_RELEASE_PAGE,
     UpdateError,
     UpdateInfo,
@@ -365,7 +365,7 @@ class UpdateController(QObject):
         self._restart_for_update(program_directory, version)
 
     def _restart_for_update(self, program_directory: Path, version: str) -> None:
-        executable = program_directory / EXECUTABLE_NAME
+        executable = program_executable(program_directory)
         if not executable.is_file():
             QMessageBox.warning(
                 self._window, "无法完成更新", "更新包中没有找到主程序，请手动重新安装。"

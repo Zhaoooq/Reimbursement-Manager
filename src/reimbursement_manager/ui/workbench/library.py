@@ -1,7 +1,7 @@
 """Navigation, batch progress, and the shared item list for BaoGo."""
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 
 from PySide6.QtCore import QEvent, QModelIndex, QObject, QRect, QRectF, QSize, Qt, QSignalBlocker, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from reimbursement_manager.database.models import ReimbursementBatch
 from reimbursement_manager.domain import ReimbursementStatus
+from reimbursement_manager.domain.workflow_display import accepts_items, batch_progress
 from reimbursement_manager.services.workbench_service import Row
 from reimbursement_manager.ui.workbench.chrome import (
     Colors, ElidedLabel, batch_ring_pixmap, overview_icon, rail_icon,
@@ -20,7 +21,7 @@ from reimbursement_manager.ui.workbench.chrome import (
 from reimbursement_manager.ui.workbench.editor import button, label, money
 from reimbursement_manager.ui.workbench.home import HomeButton, HomeFilters, OverviewStrip
 from reimbursement_manager.ui.workbench.listing import (
-    READY_LABEL, STATUS, ItemList, item_status, shows_checkmark, warehouse_pending,
+    BATCH_LABELS, ItemList, item_status, matches_search, shows_checkmark, warehouse_pending,
 )
 from reimbursement_manager.ui.workbench.settings_dialog import SECTION_SETTINGS
 from reimbursement_manager.ui.workbench.title_bar import TitleBar
@@ -111,6 +112,7 @@ class Library(QObject):
         super().__init__()
         self._colors = Colors()
         self._can_create = False
+        self.open_batches: set[int] = set()
         self.scope = ALL
 
         self.bar = TitleBar()
@@ -311,11 +313,17 @@ class Library(QObject):
         elif chosen is manual_action:
             self.create_requested.emit()
 
-    def _update_status_pill(self, status: ReimbursementStatus, ready: bool) -> None:
-        text = READY_LABEL if ready else STATUS[status]
-        self.options.setText(f"{text} ▾")
-        self.options.setProperty("status", "ready" if ready else status.value)
-        self.options.setToolTip("材料已齐备，点击可整批标记已提交" if ready else "点击切换批次状态或管理批次")
+    def _update_status_pill(self, key: str, counts: Counter[ReimbursementStatus]) -> None:
+        self.options.setText(f"{BATCH_LABELS[key]} ▾")
+        self.options.setProperty("status", key)
+        tip = "材料已齐备，点击可整批标记已提交" if key == "ready" else "点击查看批次操作"
+        if len(counts) > 1:
+            tip = " · ".join(
+                f"{'未提交' if s == ReimbursementStatus.COLLECTING else BATCH_LABELS[s]} {counts[s]} 项"
+                for s in ReimbursementStatus if counts[s]
+            )
+        self.options.setToolTip(tip)
+        self.options.setAccessibleName(f"{BATCH_LABELS[key]} · {tip}")
         self.options.style().unpolish(self.options)
         self.options.style().polish(self.options)
 
@@ -337,31 +345,29 @@ class Library(QObject):
         self.pending.setToolTip(f"查看全部 {pending_count} 件待补齐物品")
         self.pending.setAccessibleName(self.pending.toolTip())
 
-        totals = Counter(row.item.batch_id for row in rows.values())
+        # Group before filtering. Item transitions do not rewrite historical batch flags.
+        counts: dict[int, Counter[ReimbursementStatus]] = defaultdict(Counter)
         amounts: Counter[int] = Counter()
-        for row in rows.values():
-            amounts[row.item.batch_id] += row.item.total_amount_cents
         by_status: Counter[ReimbursementStatus] = Counter()
-        for batch in batches.values():
-            by_status[batch.status] += amounts[batch.id]
-        # Count the whole batch before search/filtering. A per-item transition
-        # can leave the batch collecting but disable the whole-batch action.
-        ready = Counter(r.item.batch_id for r in rows.values() if shows_checkmark(r))
-        advanced = {r.item.batch_id for r in rows.values()
-                    if r.item.status != ReimbursementStatus.COLLECTING}
-        ready_batches = {
-            b.id for b in batches.values()
-            if b.status == ReimbursementStatus.COLLECTING and b.id not in advanced
-            and totals[b.id] > 0 and ready[b.id] == totals[b.id]
-        }
-        self.overview.set_totals(Counter(b.status for b in batches.values()), by_status,
-                                 ready_count=len(ready_batches))
+        ready: Counter[int] = Counter()
+        for row in rows.values():
+            item = row.item
+            counts[item.batch_id][item.status] += 1
+            amounts[item.batch_id] += item.total_amount_cents
+            by_status[item.status] += item.total_amount_cents
+            ready[item.batch_id] += int(shows_checkmark(row))
+        progress = {bid: batch_progress(counts[bid], all_ready=ready[bid] == counts[bid].total())
+                    for bid in batches}
+        self.open_batches = {b.id for b in batches.values() if accepts_items(counts[b.id], b.status)}
+        self.overview.set_totals(Counter(r.item.status for r in rows.values()), by_status,
+                                 ready_count=sum(key == "ready" for key in progress.values()))
+        self.list.renderer.mixed_batch = scope > 0 and len(counts[scope]) > 1
         with QSignalBlocker(self.batches):
             self.batches.clear()
             for batch in reversed(list(batches.values())):
                 entry = QListWidgetItem(batch.name)
-                done, total = ready[batch.id], totals[batch.id]
-                status = READY_LABEL if batch.id in ready_batches else STATUS[batch.status]
+                done, total = ready[batch.id], counts[batch.id].total()
+                status = BATCH_LABELS[progress[batch.id]]
                 entry.setToolTip(f"{batch.name} · {status} · {done}/{total} 齐备"
                                  f" · {money(amounts[batch.id])}")
                 entry.setData(Qt.ItemDataRole.AccessibleTextRole, entry.toolTip())
@@ -376,11 +382,11 @@ class Library(QObject):
 
         self.options.setVisible(scope > 0)
         if scope > 0:
-            self._update_status_pill(batches[scope].status, scope in ready_batches)
+            self._update_status_pill(progress[scope], counts[scope])
         self.export_button.setVisible(scope > 0)
         self.add_button.setVisible(bool(batches))
-        self._can_create = scope > 0 and batches[scope].status == ReimbursementStatus.COLLECTING
-        self.export_button.setEnabled(bool(totals[scope]))
+        self._can_create = scope in self.open_batches
+        self.export_button.setEnabled(bool(counts.get(scope)))
         return pending_count
 
     def render(self, scope: int, selected: int | None, rows: dict[int, Row],
@@ -397,8 +403,7 @@ class Library(QObject):
             item = row.item
             if scope > 0 and item.batch_id != scope:
                 continue
-            if query and not any(query in (value or "").casefold() for value in (
-                    item.name, item.merchant, item.order_number, batches[item.batch_id].name)):
+            if query and not matches_search(row, batches[item.batch_id].name, query):
                 continue
             matched += 1
             pending_matches += row.pending

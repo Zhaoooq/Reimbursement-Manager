@@ -24,6 +24,9 @@ import urllib.error
 import urllib.request
 import zipfile
 
+from reimbursement_manager.config.portable import (
+    APP_NAME, EXECUTABLE_NAME, LEGACY_EXECUTABLE, LEGACY_NAME,
+)
 from reimbursement_manager.utils.filesystem import remove_directory
 
 
@@ -37,8 +40,7 @@ LATEST_RELEASE_URL = (
 RELEASES_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPOSITORY}/releases"
 LATEST_RELEASE_PAGE = f"{RELEASES_URL}/latest"
 PLATFORM_SUFFIX = "win64"
-EXECUTABLE_NAME = "ReimbursementManager.exe"
-USER_AGENT = "ReimbursementManager-Updater"
+USER_AGENT = "BaoGo-Updater"
 DOWNLOAD_CHUNK_SIZE = 256 * 1024
 DEFAULT_TIMEOUT_SECONDS = 20.0
 
@@ -108,14 +110,13 @@ def select_asset(
     assets: Sequence[dict[str, object]], version: str
 ) -> dict[str, object] | None:
     """Pick the Windows portable archive that belongs to ``version``."""
-    preferred_name = f"ReimbursementManager-{version}-{PLATFORM_SUFFIX}.zip"
-    for asset in assets:
-        if asset.get("name") == preferred_name:
-            return asset
-    for asset in assets:
-        name = str(asset.get("name") or "").lower()
-        if name.endswith(".zip") and PLATFORM_SUFFIX in name:
-            return asset
+    # Never pick an unrelated Windows ZIP (e.g. a preview) by suffix alone.
+    for name in (f"{APP_NAME}-{version}-{PLATFORM_SUFFIX}.zip",
+                 f"{LEGACY_NAME}-{version}-{PLATFORM_SUFFIX}.zip",
+                 f"{LEGACY_NAME}-{PLATFORM_SUFFIX}.zip"):
+        for asset in assets:
+            if asset.get("name") == name:
+                return asset
     return None
 
 
@@ -132,10 +133,10 @@ def _asset_sha256(asset: dict[str, object]) -> str | None:
 
 def locate_program_directory(root: Path) -> Path:
     """Return the directory inside an unpacked archive that holds the program."""
-    if (root / EXECUTABLE_NAME).is_file():
-        return root
-    for candidate in sorted(root.rglob(EXECUTABLE_NAME)):
-        return candidate.parent
+    for name in (EXECUTABLE_NAME, LEGACY_EXECUTABLE):
+        for candidate in sorted(root.rglob(name)):
+            if candidate.is_file():
+                return candidate.parent
     raise UpdateArchiveError("更新包中没有找到主程序。")
 
 
@@ -222,7 +223,8 @@ class UpdateService:
                 return None
 
             version = normalize_tag(tag)
-            asset_name = f"ReimbursementManager-{version}-{PLATFORM_SUFFIX}.zip"
+            prefix = APP_NAME if is_newer(version, "0.3.1") else LEGACY_NAME
+            asset_name = f"{prefix}-{version}-{PLATFORM_SUFFIX}.zip"
             download_url = f"{RELEASES_URL}/download/{tag}/{asset_name}"
             checksum_request = urllib.request.Request(f"{download_url}.sha256", headers=headers)
             with self._opener(checksum_request, timeout=self._timeout) as response:

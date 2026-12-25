@@ -20,6 +20,10 @@ from reimbursement_manager.ui.workbench.editor import money
 
 STATUS = {"collecting": "收集中", "submitted": "已提交", "reimbursed": "已报销", "archived": "已归档"}
 READY_LABEL = "待提交"
+BATCH_LABELS = {
+    **STATUS, "ready": READY_LABEL, "partial_submission": "部分提交",
+    "partial_reimbursement": "部分报销", "partial_archive": "部分归档",
+}
 
 
 def style(c: Colors) -> str:
@@ -401,6 +405,9 @@ def style(c: Colors) -> str:
         color:{c.accent};
         border:1px solid {c.orange_pill_border};
     }}
+    QPushButton#statusPill[status="partial_submission"],
+    QPushButton#statusPill[status="partial_reimbursement"],
+    QPushButton#statusPill[status="partial_archive"],
     QPushButton#statusPill[status="submitted"] {{
         background:{c.navy_soft};
         color:{c.navy};
@@ -565,6 +572,18 @@ def item_status(row: Row) -> str:
     return STATUS[row.item.status]
 
 
+def matches_search(row: Row, batch_name: str, query: str) -> bool:
+    """Workflow keywords filter items, independently of material completion."""
+    if query == "未提交":
+        return row.item.status == ReimbursementStatus.COLLECTING
+    if query in STATUS.values() or query == READY_LABEL:
+        return item_status(row) == query
+    item = row.item
+    return any(query in (value or "").casefold() for value in (
+        item.name, item.merchant, item.order_number, batch_name,
+    ))
+
+
 def _row_pills(row: Row) -> list[tuple[str, bool]]:
     """Return [(text, is_amber), ...] for exception pills only; empty when ready."""
     pills: list[tuple[str, bool]] = []
@@ -591,6 +610,7 @@ class RowPainter(QStyledItemDelegate):
         self.colors = Colors()
         self.rows: dict[int, Row] = {}
         self.cross_batch: dict[int, str] = {}
+        self.mixed_batch = False
 
     def _layout_two_lines(self, row: Row, width: int, font: QFont) -> bool:
         pills = _row_pills(row)
@@ -622,7 +642,7 @@ class RowPainter(QStyledItemDelegate):
 
     def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
         extra = self.colors.extra
-        if self.cross_batch:
+        if self.cross_batch or self.mixed_batch:
             return QSize(80, 62 + extra * 2)
         row = self.rows.get(index.data(Qt.ItemDataRole.UserRole))
         view_w = option.widget.viewport().width() if option.widget else 420
@@ -691,7 +711,7 @@ class RowPainter(QStyledItemDelegate):
         amount_x = int(card.right() - 14.0 - amount_w)
         p.setPen(QColor(c.ink if selected else c.muted))
         extra = c.extra
-        two_lines = bool(self.cross_batch) or self._layout_two_lines(row, r.width(), p.font())
+        two_lines = self.mixed_batch or bool(self.cross_batch) or self._layout_two_lines(row, r.width(), p.font())
         narrow = two_lines and r.width() < 430 + extra * 10
         amount_rect = QRect(amount_x, int(card.top()), amount_w, int(card.height()))
         if narrow:
@@ -716,7 +736,7 @@ class RowPainter(QStyledItemDelegate):
         pf.setWeight(QFont.Weight.DemiBold)
         pfm = QFontMetrics(pf)
 
-        if self.cross_batch:
+        if self.cross_batch or self.mixed_batch:
             # Reserve a second line for the batch even when there are multiple exceptions.
             right = int(card.right() - 14) if narrow else content_right
             ey = int(card.top() + (30 + extra if narrow else 19 + extra // 2))
@@ -740,7 +760,8 @@ class RowPainter(QStyledItemDelegate):
             p.setPen(QColor(c.ink))
             p.drawText(QRect(content_left, int(card.top()) + 7, title_width, 20 + extra), align,
                        tfm.elidedText(title, Qt.TextElideMode.ElideRight, title_width))
-            subtitle = f"{self.cross_batch[item.batch_id]} · {item_status(row)}"
+            batch = self.cross_batch.get(item.batch_id)
+            subtitle = f"{batch} · {item_status(row)}" if batch else item_status(row)
             p.setFont(pf)
             p.setPen(QColor(c.muted))
             p.drawText(QRect(content_left, int(card.top()) + 30 + extra, right - content_left, eh), align,

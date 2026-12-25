@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import zipfile
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,38 +14,42 @@ import time
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-SOURCE_DIRECTORY = PROJECT_ROOT / "dist" / "ReimbursementManager"
+SOURCE_DIRECTORY = PROJECT_ROOT / "dist" / "BaoGo"
 RELEASE_DIRECTORY = PROJECT_ROOT / "release"
-EXECUTABLE_NAME = "ReimbursementManager.exe"
 PLATFORM_NAME = "win64"
 
 # The release script is deliberately runnable as ``python scripts/create_release.py``
 # without requiring an installed development package.
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
+from reimbursement_manager.config.portable import (
+    APP_NAME, BUNDLED_ICON, EXECUTABLE_NAME, LEGACY_EXECUTABLE, LEGACY_NAME,
+)
 from reimbursement_manager.version import __version__
 
 
 def release_name(version: str = __version__) -> str:
     """Return the portable directory name for one application version."""
-    return f"ReimbursementManager-{version}-{PLATFORM_NAME}"
+    return f"{APP_NAME}-{version}-{PLATFORM_NAME}"
 
 
 def build_readme(version: str = __version__) -> str:
     """Return the UTF-8 user-facing release instructions."""
-    return f"""豹销 BaoGo / ReimbursementManager
+    return f"""豹销 BaoGo
 版本：{version}
 
-这是 Portable（便携）版本。
+这是 Windows 便携版。手动安装请使用 BaoGo-{version}-{PLATFORM_NAME}.zip，旧名压缩包仅用于自动更新。
 
 如何启动
-双击 ReimbursementManager.exe 即可启动。
+双击 BaoGo.exe 即可启动。
 再次双击会唤回已打开的窗口。
 不需要安装 Python、VS Code 或开发环境。
 
 从旧版升级
 可在旧版的“设置 → 应用更新”检查更新。手动升级时请先退出旧版，将 ZIP 完整解压到新目录，
-保留同级的 _internal 文件夹，再运行 ReimbursementManager.exe。
-本包沿用正式版的数据与设置。独立试用版 BaoGo.exe 的数据不会自动导入。
+保留同级的 _internal 文件夹，再运行 BaoGo.exe。
+本包沿用正式版的数据与设置，独立试用版的数据不会自动导入。
+如需新版图标，可点击“设置与备份 → 关于豹销 → 创建 BaoGo 桌面快捷方式”。
+已有快捷方式与任务栏固定项会保留。如固定图标仍旧，可手动从新快捷方式重新固定。
 
 软件数据库
 默认保存在：
@@ -68,7 +74,7 @@ def build_readme(version: str = __version__) -> str:
 官方发布页 https://github.com/Zhaoooq/Reimbursement-Manager/releases/latest
 
 Portable 说明
-可以把整个 ReimbursementManager-{version}-{PLATFORM_NAME} 目录复制到其他位置。
+可以把整个 BaoGo-{version}-{PLATFORM_NAME} 目录复制到其他位置。
 但用户业务数据仍保存在 LocalAppData 和用户附件归档目录，因此复制程序目录不等于复制全部用户数据。
 """
 
@@ -76,6 +82,7 @@ Portable 说明
 def _assert_required_files(directory: Path) -> None:
     required_paths = (
         directory / EXECUTABLE_NAME,
+        directory / BUNDLED_ICON,
         directory / "README.txt",
         directory
         / "_internal"
@@ -97,13 +104,13 @@ def _assert_required_files(directory: Path) -> None:
 
 def _assert_no_user_data(directory: Path) -> None:
     prohibited_suffixes = {
-        ".db", ".db-shm", ".db-wal", ".sqlite", ".sqlite3", ".log", ".tmp",
+        ".pyc", ".lnk", ".db", ".db-shm", ".db-wal", ".sqlite", ".sqlite3", ".log", ".tmp",
         ".jpg", ".jpeg", ".png", ".pdf", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif",
     }
-    prohibited_directories = {".trash", "archive", "backups", "logs", "tests", "src", ".venv"}
+    prohibited_directories = {"__pycache__", "sample", ".trash", "archive", "backups", "logs", "tests", "src", ".venv"}
     prohibited_files = {
         "pyproject.toml", "agents.md", "reimbursementmanager.spec",
-        "baogo.exe", "baogo.ini", "trial_entry.py", ".env",
+        "baogo-trial.exe", "reimbursementmanager.exe", "baogo.ini", "trial_entry.py", ".env",
     }
     prohibited = []
     for path in directory.rglob("*"):
@@ -111,7 +118,8 @@ def _assert_no_user_data(directory: Path) -> None:
         if any(part.lower() in prohibited_directories for part in relative_path.parts):
             prohibited.append(relative_path)
         elif path.is_file() and (
-            path.suffix.lower() in prohibited_suffixes
+            (path.suffix.lower() == ".exe" and relative_path != Path(EXECUTABLE_NAME))
+            or path.suffix.lower() in prohibited_suffixes
             or path.name.lower() in prohibited_files
         ):
             prohibited.append(relative_path)
@@ -196,10 +204,40 @@ def create_release() -> Path:
     return destination
 
 
+def create_archives(directory: Path) -> tuple[Path, Path]:
+    """Ship a single BaoGo entry and an independent bridge for pre-0.3.2 clients."""
+    _validate_release(directory, __version__)
+    primary = Path(f"{directory}.zip")
+    bridge = directory.parent / f"{LEGACY_NAME}-{__version__}-{PLATFORM_NAME}.zip"
+    files = sorted(p for p in directory.rglob("*") if p.is_file())
+    for archive in (primary, bridge):
+        if archive.exists() or Path(f"{archive}.sha256").exists():
+            raise FileExistsError(archive)
+    for archive in (primary, bridge):
+        with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
+            for path in files:
+                relative = path.relative_to(directory)
+                if archive == bridge and relative == Path(EXECUTABLE_NAME):
+                    relative = Path(LEGACY_EXECUTABLE)
+                bundle.write(path, Path(archive.stem) / relative)
+        with archive.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        with Path(f"{archive}.sha256").open("xb") as checksum:
+            checksum.write((digest + "\r\n").encode("ascii"))
+    return primary, bridge
+
+
 def main() -> int:
-    """Create and report the final Portable release path."""
+    """Check the frozen entry before packaging, even if a stale trial build was renamed."""
+    from PyInstaller.archive.readers import CArchiveReader
+
+    toc = CArchiveReader(str(SOURCE_DIRECTORY / EXECUTABLE_NAME)).toc
+    if "build_entry" not in toc or "trial_entry" in toc:
+        raise RuntimeError("Expected a production build, not a trial entry.")
     destination = create_release()
     print(f"Release created: {destination}")
+    primary, bridge = create_archives(destination)
+    print(f"Download: {primary}\nLegacy update only: {bridge}")
     return 0
 
 

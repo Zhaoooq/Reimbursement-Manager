@@ -60,7 +60,9 @@ class Commands:
                                    (Status.SUBMITTED, "整批标记已报销")):
                 if all(i.status == status for i in rows):
                     menu.addAction(action)
-            if not menu.actions():
+            if len({i.status for i in rows}) > 1:
+                menu.addAction("进度不同，请在物品「…」中逐项标记").setEnabled(False)
+            elif not menu.actions():
                 menu.addAction("当前无整批可推进的步骤").setEnabled(False)
         selected = menu.exec(self.w.lib.options.mapToGlobal(self.w.lib.options.rect().bottomLeft()))
         if not selected:
@@ -146,7 +148,7 @@ class Commands:
 
     def choose_batch(self, title: str, exclude: int = 0) -> int | None:
         batches = {f"{b.name}  ·  #{b.id}": b.id for b in self.w.batches.values()
-                   if b.id != exclude and b.status == Status.COLLECTING}
+                   if b.id != exclude and b.id in self.w.lib.open_batches}
         if not batches:
             raise ValueError("没有可用的收集批次，请先新建批次。")
         selected, ok = QInputDialog.getItem(self.w, title, "选择批次", list(batches), 0, False)

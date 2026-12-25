@@ -14,7 +14,7 @@ from reimbursement_manager.ui.workbench.listing import STATUS
 
 
 def _overview_label(status: Status) -> str:
-    # The original amount bucket includes collecting and ready batches alike.
+    # Both collecting and ready items are unsubmitted.
     return "未提交" if status == Status.COLLECTING else STATUS[status]
 
 
@@ -35,13 +35,13 @@ class HomeButton(QPushButton):
 
 
 class OverviewStrip(QFrame):
-    """Three batch-status totals with a separate line for archived batches."""
+    """One total per item status, with a separate line for archived items."""
 
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("overviewStrip")
         self._amount_size = 19
-        self.setToolTip("全部批次金额，不随搜索和筛选变化")
+        self.setToolTip("全部物品金额，不随搜索和筛选变化")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 10, 0, 10)
         layout.setSpacing(4)
@@ -82,14 +82,14 @@ class OverviewStrip(QFrame):
         for status, value in self.values.items():
             text = money(amounts[status])
             value.setText(text)
-            tip = f"{_overview_label(status)} · {counts[status]} 个批次 · {text}"
+            tip = f"{_overview_label(status)} · {counts[status]} 件 · {text}"
             if status == Status.COLLECTING and ready_count:
-                tip += f"（其中 {ready_count} 个待提交）"
+                tip += f"（{ready_count} 个待提交批次）"
             value.setAccessibleName(tip)
             value.setToolTip(tip)
         archived = counts[Status.ARCHIVED]
         self.archived.setVisible(bool(archived))
-        self.archived.setText(f"已归档 · {archived} 个批次 · {money(amounts[Status.ARCHIVED])}")
+        self.archived.setText(f"已归档 · {archived} 件 · {money(amounts[Status.ARCHIVED])}")
         self.archived.setToolTip(self.archived.text())
         self._fit_amounts()
 

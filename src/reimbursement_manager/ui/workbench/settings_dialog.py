@@ -36,6 +36,7 @@ from reimbursement_manager.database.models import MaterialType, Template
 from reimbursement_manager.services.desktop_integration_service import (
     DesktopIntegrationError,
     DesktopIntegrationService,
+    create_baogo_shortcut,
 )
 from reimbursement_manager.services.restore_service import (
     DatabaseReplacementError,
@@ -50,13 +51,14 @@ from reimbursement_manager.services.template_service import (
     TemplateServiceError,
 )
 from reimbursement_manager.services.update_service import LATEST_RELEASE_PAGE
+from reimbursement_manager.updater import current_install_directory
 from reimbursement_manager.services.workbench_service import WorkbenchService
 from reimbursement_manager.ui.windows.update_dialog import UpdateController
 from reimbursement_manager.ui.workbench.chrome import (
     Colors,
     FlowLayout,
     FontSize,
-    brand_logo_pixmap,
+    titlebar_logo_pixmap,
     draw_layers,
     draw_sliders,
 )
@@ -1137,7 +1139,7 @@ class SettingsDialog(QDialog):
         self.setStyleSheet(settings_dialog_style(self._colors))
         dpr = max(2.0, self.devicePixelRatioF())
         self.caption.apply_colors(self._colors)
-        self.about_logo.setPixmap(brand_logo_pixmap(36, dark=dark, dpr=dpr))
+        self.about_logo.setPixmap(titlebar_logo_pixmap(36, dark=dark, dpr=dpr))
         for btn in self.nav_buttons.values():
             btn.set_colors(self._colors)
         self._sync_theme_segment()
@@ -1701,6 +1703,11 @@ class SettingsDialog(QDialog):
             self.update_release_link.setOpenExternalLinks(True)
             self.update_release_link.hide()
             update_block.addWidget(self.update_release_link)
+            shortcut = QPushButton("创建 BaoGo 桌面快捷方式")
+            shortcut.setObjectName("secondaryBtn")
+            shortcut.setToolTip("使用当前程序和新版图标，保留已有快捷方式与任务栏固定项")
+            shortcut.clicked.connect(self._create_shortcut)
+            update_block.addWidget(shortcut, 0, Qt.AlignmentFlag.AlignLeft)
             about_layout.addLayout(update_block)
             self._updates.changed.connect(self._sync_update_status)
             self._sync_update_status()
@@ -1823,6 +1830,16 @@ class SettingsDialog(QDialog):
         return box.clickedButton() is confirm_btn
 
     # ── Update Check Support (Packaged Non-Trial) ───────────────────────────
+
+    def _create_shortcut(self) -> None:
+        try:
+            create_baogo_shortcut(current_install_directory())
+        except DesktopIntegrationError as error:
+            logger.warning("Shortcut creation failed: %s", error)
+            QMessageBox.warning(self, "未创建快捷方式", str(error))
+            return
+        QMessageBox.information(self, "已创建 BaoGo 快捷方式",
+                                "请使用桌面上的 BaoGo 启动。若任务栏仍显示旧图，可手动重新固定。")
 
     def _check_for_update(self) -> None:
         if self._updates is not None and self._ready_for_data_action():

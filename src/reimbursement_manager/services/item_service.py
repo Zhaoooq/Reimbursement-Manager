@@ -14,6 +14,7 @@ from reimbursement_manager.database.repositories import (
     TemplateRepository,
 )
 from reimbursement_manager.domain import ReimbursementStatus
+from reimbursement_manager.domain.workflow_display import accepts_items
 from reimbursement_manager.domain.enums import WarehouseReceiptChoice
 from reimbursement_manager.domain.pricing import MAX_SQLITE_INTEGER, calculate_total_cents
 from reimbursement_manager.services.material_requirement_service import sync_item_requirements
@@ -241,15 +242,17 @@ class ItemService:
                     raise BatchNotFoundError(target_batch_id)
                 if item.batch_id == target.id:
                     raise ItemServiceError("请选择另一个批次。")
-                if any(value.status != ReimbursementStatus.COLLECTING
-                       for value in (item, item.batch, target)):
+                target_items = repo.list_by_batch(target.id)
+                if item.status != ReimbursementStatus.COLLECTING or not accepts_items(
+                    {i.status for i in target_items}, target.status
+                ):
                     raise ItemServiceError("只可在收集中的批次之间移动未提交的物品。")
                 source = item.batch
                 if storage.batch_directory(source) == storage.batch_directory(target):
                     raise ItemServiceError("两个批次的归档目录相同，请选择其他批次。")
                 others = sorted((i for i in repo.list_by_batch(source.id) if i.id != item_id),
                                 key=lambda i: i.sequence_number)
-                number = max((i.sequence_number for i in repo.list_by_batch(target.id)), default=0) + 1
+                number = max((i.sequence_number for i in target_items), default=0) + 1
                 changes = [(item, target, number)]
                 changes.extend((other, source, index) for index, other in enumerate(others, 1)
                                if other.sequence_number != index)

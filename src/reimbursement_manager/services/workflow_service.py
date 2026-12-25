@@ -62,7 +62,8 @@ class WorkflowService:
             item = ItemRepository(session).get_by_id(item_id)
             if item is None:
                 raise ItemNotFoundError(item_id)
-            item.status = self._next_status(item.status)
+            self._validate_transition(item.status, target)
+            item.status = target
             return item
 
     def advance_batch(self, batch_id: int, target: ReimbursementStatus, *, allow_unready_submission: bool = False) -> list[Item]:
@@ -79,8 +80,9 @@ class WorkflowService:
             for item in items:
                 self._validate_transition(item.status, target)
 
+        checked_ids = tuple(item.id for item in items)
         if target is ReimbursementStatus.SUBMITTED:
-            self._ensure_submission_ready(tuple(item.id for item in items), allow_unready_submission=allow_unready_submission)
+            self._ensure_submission_ready(checked_ids, allow_unready_submission=allow_unready_submission)
 
         with self._database.transaction() as session:
             batch = BatchRepository(session).get_by_id(batch_id)
@@ -91,14 +93,21 @@ class WorkflowService:
                 raise EmptyWorkflowBatchError(f"Batch {batch_id} has no items.")
             for item in items:
                 self._validate_transition(item.status, target)
+            if tuple(item.id for item in items) != checked_ids:
+                raise WorkflowServiceError("批次内容已变化，请刷新后重新确认。")
             for item in items:
                 item.status = target
+            # A historical batch flag may be ahead of its items. Preserve its recorded dates.
+            if batch.status == ReimbursementStatus.ARCHIVED or (
+                batch.status == ReimbursementStatus.REIMBURSED and target == ReimbursementStatus.SUBMITTED
+            ):
+                return items
             batch.status = target
             now = datetime.now(timezone.utc)
             if target is ReimbursementStatus.SUBMITTED:
-                batch.submitted_at = now
+                batch.submitted_at = batch.submitted_at or now
             else:
-                batch.reimbursed_at = now
+                batch.reimbursed_at = batch.reimbursed_at or now
             return items
 
     def _ensure_submission_ready(self, item_ids: tuple[int, ...], *, allow_unready_submission: bool) -> None:

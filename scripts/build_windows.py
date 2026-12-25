@@ -14,7 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BUILD_DIRECTORY = PROJECT_ROOT / "build"
 DIST_DIRECTORY = PROJECT_ROOT / "dist"
 SPEC_FILE = PROJECT_ROOT / "ReimbursementManager.spec"
-APP_NAME = "BaoGo" if os.environ.get("BAOGO_TRIAL_BUILD") == "1" else "ReimbursementManager"
+APP_NAME = "BaoGo-Trial" if os.environ.get("BAOGO_TRIAL_BUILD") == "1" else "BaoGo"
 EXECUTABLE_PATH = DIST_DIRECTORY / APP_NAME / f"{APP_NAME}.exe"
 
 

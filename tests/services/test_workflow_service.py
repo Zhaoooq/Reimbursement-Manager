@@ -124,3 +124,57 @@ def test_batch_transition_updates_all_items_and_batch_timestamp(
             item.status is ReimbursementStatus.REIMBURSED
             for item in ItemRepository(session).list_by_batch(batch_id)
         )
+
+
+@pytest.mark.parametrize("target", [ReimbursementStatus.SUBMITTED, ReimbursementStatus.REIMBURSED])
+def test_mixed_batch_never_rewrites_paid_items(database: DatabaseManager, target: ReimbursementStatus) -> None:
+    batch_id, ids = _create_batch_with_items(database)
+    service = WorkflowService(database, ReadinessStub(set(ids)))  # type: ignore[arg-type]
+    service.advance_item(ids[0])
+    service.advance_item(ids[0])
+    service.advance_item(ids[1])
+    with pytest.raises(InvalidWorkflowTransitionError):
+        service.advance_batch(batch_id, target, allow_unready_submission=True)
+    with database.transaction() as session:
+        assert [i.status for i in ItemRepository(session).list_by_batch(batch_id)] == [
+            ReimbursementStatus.REIMBURSED, ReimbursementStatus.SUBMITTED
+        ]
+        assert BatchRepository(session).get_by_id(batch_id).submitted_at is None
+
+
+def test_preflight_cannot_skip_an_item_stage(database: DatabaseManager) -> None:
+    _, ids = _create_batch_with_items(database, 1)
+
+    class ConcurrentAdvance(ReadinessStub):
+        def calculate(self, item_id: int) -> SubmissionReadinessResult:
+            with database.transaction() as session:
+                item = ItemRepository(session).get_by_id(item_id)
+                assert item is not None
+                item.status = ReimbursementStatus.SUBMITTED
+            return super().calculate(item_id)
+
+    service = WorkflowService(database, ConcurrentAdvance(set(ids)))  # type: ignore[arg-type]
+    with pytest.raises(InvalidWorkflowTransitionError):
+        service.advance_item(ids[0])
+    with database.transaction() as session:
+        assert ItemRepository(session).get_by_id(ids[0]).status == ReimbursementStatus.SUBMITTED
+
+
+def test_historical_batch_flag_and_dates_are_not_rewound(database: DatabaseManager) -> None:
+    from datetime import datetime
+
+    batch_id, ids = _create_batch_with_items(database, 1)
+    historical = datetime(2025, 1, 1)
+    with database.transaction() as session:
+        batch = BatchRepository(session).get_by_id(batch_id)
+        assert batch is not None
+        batch.submitted_at = batch.reimbursed_at = historical
+        batch.status = ReimbursementStatus.REIMBURSED
+    service = WorkflowService(database, ReadinessStub(set(ids)))  # type: ignore[arg-type]
+    for target in (ReimbursementStatus.SUBMITTED, ReimbursementStatus.REIMBURSED):
+        service.advance_batch(batch_id, target)
+        with database.transaction() as session:
+            batch = BatchRepository(session).get_by_id(batch_id)
+            assert batch is not None and batch.status == ReimbursementStatus.REIMBURSED
+            assert batch.submitted_at == batch.reimbursed_at == historical
+            assert ItemRepository(session).get_by_id(ids[0]).status == target

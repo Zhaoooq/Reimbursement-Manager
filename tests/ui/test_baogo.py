@@ -515,7 +515,7 @@ def test_home_overview_persistence_and_compact_layout(window: Workbench) -> None
     assert lib.title.width() >= lib.title.fontMetrics().horizontalAdvance(lib.title.text())
     assert lib.filters.pending.geometry().right() < lib.filters.subtotal.x()
     assert lib.overview_button.geometry().right() < lib.header_frame.width()
-    w.batches[bid].status = ReimbursementStatus.ARCHIVED
+    w.rows[w.current_id].item.status = ReimbursementStatus.ARCHIVED
     w.render_rows()
     assert lib.overview.archived.isVisible() and "¥12,345.67" in lib.overview.archived.text()
     assert lib.overview.values[ReimbursementStatus.SUBMITTED].text() == "¥0.00"
@@ -622,7 +622,7 @@ def test_batch_ready_is_display_only_and_uses_unfiltered_rows(
     assert menus == [["整批标记已提交"]]
     s.workflow.advance_item(first)
     w.reload(bid)
-    assert lib.options.text() == "收集中 ▾" and "待提交" not in overview.toolTip()
+    assert lib.options.text() == "部分提交 ▾" and "待提交" not in overview.toolTip()
     assert lib.sum.text() == "¥177.00"
 
 
@@ -1047,3 +1047,111 @@ def test_v2_browse_inline_edit_and_warehouse_rule_buttons(window: Workbench) -> 
     assert w.services.items.get_item(key).warehouse_receipt_choice == WarehouseReceiptChoice.REQUIRED
     assert w.editor.reminder.isHidden()
     assert any(r.material_type.code == "warehouse_receipt" for r in w.editor.item.requirements)
+
+
+def test_mixed_batch_reconciliation_search_and_restart(window: Workbench) -> None:
+    w, s, lib = window, window.services, window.lib
+    bid = w.scope
+    ids = [create(w, f"物品{n}", price) for n, price in enumerate(
+        ("180", "1848.24", "568.89", "225", "777")
+    )]
+    for index, key in enumerate(ids):
+        s.workflow.advance_item(key, allow_unready_submission=True)
+        if index < 3:
+            s.workflow.advance_item(key)
+    for n, prices in enumerate((("187.06",), ("24.23", "405"), ("155.40", "40"))):
+        other = s.batches.create_batch(name=f"其他{n}").id
+        w.reload(other)
+        for price in prices:
+            create(w, "其他", price)
+        s.workflow.advance_batch(other, ReimbursementStatus.SUBMITTED, allow_unready_submission=True)
+        s.workflow.advance_batch(other, ReimbursementStatus.REIMBURSED)
+    w.reload(ALL)
+    assert lib.filters.subtotal.text().endswith("¥4,410.82")
+    assert lib.list.count() == 10
+    amounts = ["¥0.00", "¥1,002.00", "¥3,408.82"]
+    assert [v.text() for v in lib.overview.values.values()] == amounts
+    for keyword, count, total in (("未提交", 0, "¥0.00"), ("已提交", 2, amounts[1]),
+                                  ("已报销", 8, amounts[2])):
+        lib.search.setText(keyword)
+        assert lib.list.count() == count and lib.filters.subtotal.text().endswith(total)
+        assert [v.text() for v in lib.overview.values.values()] == amounts
+    w.switch(bid)
+    assert w.batches[bid].status == ReimbursementStatus.COLLECTING
+    assert lib.options.text() == "部分报销 ▾" and "已提交 2 项" in lib.options.toolTip()
+    assert lib.sum.text() == "¥3,599.13" and not lib.can_create
+    assert lib.list.renderer.mixed_batch
+    assert "已提交" in lib.list.item(4).toolTip() and "缺" in lib.list.item(4).toolTip()
+    lib.search.setText("已报销")
+    assert lib.list.count() == 3 and lib.sum.text() == "¥2,597.13"
+    assert lib.options.text() == "部分报销 ▾"
+    seen: list[tuple[str, bool]] = []
+
+    def inspect_menu() -> None:
+        menu = QApplication.activePopupWidget()
+        if isinstance(menu, QMenu):
+            seen.extend((a.text(), a.isEnabled()) for a in menu.actions())
+            menu.close()
+
+    QTimer.singleShot(0, inspect_menu)
+    lib.options.click()
+    assert len(seen) == 1 and not seen[0][1] and "逐项" in seen[0][0]
+    reopened = Workbench(s, s.settings.paths.config_dir, trial=True)
+    try:
+        assert [v.text() for v in reopened.lib.overview.values.values()] == amounts
+        reopened.switch(bid)
+        assert reopened.lib.options.text() == "部分报销 ▾"
+    finally:
+        reopened.close()
+        reopened.deleteLater()
+
+
+def test_moving_last_unsubmitted_item_and_refreshing_progress(window: Workbench) -> None:
+    w, s = window, window.services
+    source = w.scope
+    one, two = create(w, "甲", "12"), create(w, "乙", "34")
+    target = s.batches.create_batch(name="新批次").id
+    s.workflow.advance_item(one, allow_unready_submission=True)
+    w.reload(source)
+    assert w.lib.options.text() == "部分提交 ▾" and w.lib.can_create
+    s.items.move_item(two, target)
+    w.reload(source)
+    assert w.lib.options.text() == "已提交 ▾" and not w.lib.can_create
+    assert w.lib.open_batches == {target}
+    from reimbursement_manager.services.item_service import ItemServiceError
+
+    with pytest.raises(ItemServiceError):
+        s.items.move_item(two, source)
+    s.workflow.advance_item(one)
+    w.refresh_item(one)
+    assert w.lib.options.text() == "已报销 ▾"
+    assert w.lib.overview.values[ReimbursementStatus.REIMBURSED].text() == "¥12.00"
+    w.switch(target)
+    assert w.lib.options.text() == "收集中 ▾" and w.lib.sum.text() == "¥34.00"
+    assert w.lib.overview.values[ReimbursementStatus.COLLECTING].text() == "¥34.00"
+
+
+def test_archived_and_reimbursed_amounts_remain_disjoint(window: Workbench) -> None:
+    w, s = window, window.services
+    first = create(w, "甲", "100.02")
+    second = create(w, "乙", "0.03")
+    for item_id in (first, second):
+        s.workflow.advance_item(item_id, allow_unready_submission=True)
+    w.reload(w.scope)
+    assert w.lib.options.text() == "已提交 ▾"
+    for item_id in (first, second):
+        s.workflow.advance_item(item_id)
+    w.reload(w.scope)
+    assert w.lib.options.text() == "已报销 ▾"
+    s.workflow.advance_item(first)
+    w.reload(w.scope)
+    assert w.lib.options.text() == "部分归档 ▾"
+    w.switch(ALL)
+    assert "¥100.02" in w.lib.overview.archived.text()
+    assert w.lib.overview.values[ReimbursementStatus.REIMBURSED].text() == "¥0.03"
+    assert w.lib.filters.subtotal.text().endswith("¥100.05")
+    w.lib.search.setText("已归档")
+    assert w.lib.list.count() == 1 and w.current_id == first
+    s.workflow.advance_item(second)
+    w.reload(w.rows[first].item.batch_id)
+    assert w.lib.options.text() == "已归档 ▾" and not w.lib.can_create

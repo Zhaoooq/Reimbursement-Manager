@@ -14,7 +14,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import base64
 import os
 from pathlib import Path
 import shutil
@@ -25,19 +24,22 @@ import time
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = PROJECT_ROOT / "scripts" / "build_windows.py"
-SOURCE_DIRECTORY = PROJECT_ROOT / "dist" / "ReimbursementManager"
-EXECUTABLE_NAME = "ReimbursementManager.exe"
-SHORTCUT_NAME = "报销归档.lnk"
+SOURCE_DIRECTORY = PROJECT_ROOT / "dist" / "BaoGo"
 
 # Reuse the retrying directory removal that the in-app updater relies on; both
 # paths fight the same transient Windows file locks.
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
-from reimbursement_manager.updater import BUNDLED_ICON
+from reimbursement_manager.config.portable import BUNDLED_ICON, EXECUTABLE_NAME
+from reimbursement_manager.services.desktop_integration_service import (
+    DesktopIntegrationError, create_baogo_shortcut,
+)
+from reimbursement_manager.updater import prepare_entry_points
 from reimbursement_manager.utils.filesystem import remove_directory
 
 # Files whose absence means the build is incomplete or corrupted.
 REQUIRED_ENTRIES = (
     EXECUTABLE_NAME,
+    str(BUNDLED_ICON),
     "_internal",
     "_internal/reimbursement_manager/ui/styles/base.qss",
     "_internal/reimbursement_manager/database/migrations/env.py",
@@ -55,7 +57,11 @@ def default_target() -> Path:
         raise DeployError(
             "LOCALAPPDATA 不可用，请用 --target 显式指定安装目录。"
         )
-    return Path(local_app_data) / "Programs" / "ReimbursementManager"
+    programs = Path(local_app_data) / "Programs"
+    legacy = programs / "ReimbursementManager"
+    if (legacy / "ReimbursementManager.exe").is_file():
+        return legacy
+    return programs / "BaoGo"
 
 
 def read_version() -> str:
@@ -119,17 +125,17 @@ def deploy(source: Path, target: Path) -> None:
     _sweep_stale_siblings(target)
 
     print(f"[3/4] 正在复制程序文件到 {target}")
-    shutil.copytree(source, staging)
-    verify_directory(staging, label="待发布目录")
-
     moved_existing = False
     try:
+        shutil.copytree(source, staging)
+        prepare_entry_points(staging, target)
+        verify_directory(staging, label="待发布目录")
         if target.exists():
             try:
                 target.rename(backup)
             except PermissionError as error:
                 raise DeployError(
-                    "目标目录被占用，请先关闭正在运行的“报销归档”，然后重新运行本脚本。"
+                    "目标目录被占用，请先关闭正在运行的“BaoGo”，然后重新运行本脚本。"
                 ) from error
             moved_existing = True
         staging.rename(target)
@@ -146,61 +152,11 @@ def deploy(source: Path, target: Path) -> None:
 
 
 def create_shortcut(target: Path) -> Path | None:
-    """Create or overwrite the desktop shortcut that points at ``target``."""
-    executable = target / EXECUTABLE_NAME
-    # Avoid reusing a cached EXE icon when deploying over the same location.
-    icon = target / BUNDLED_ICON
-    icon_source = icon if icon.is_file() else executable
-    script = f"""
-$ErrorActionPreference = 'Stop'
-# The Chinese desktop name must survive the pipe back to Python as UTF-8.
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$desktop = [Environment]::GetFolderPath('Desktop')
-$shortcutPath = Join-Path $desktop '{SHORTCUT_NAME}'
-$shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut($shortcutPath)
-$shortcut.TargetPath = '{str(executable).replace("'", "''")}'
-$shortcut.WorkingDirectory = '{str(target).replace("'", "''")}'
-$shortcut.IconLocation = '{str(icon_source).replace("'", "''")},0'
-$shortcut.Description = '报销归档'
-$shortcut.Save()
-Write-Output $shortcutPath
-"""
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     try:
-        result = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-EncodedCommand",
-                encoded,
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-    except (OSError, subprocess.CalledProcessError) as error:
+        return create_baogo_shortcut(target)
+    except DesktopIntegrationError as error:
         print(f"      快捷方式创建失败（不影响使用）：{error}")
         return None
-
-    output = result.stdout.strip().splitlines()
-    if output:
-        candidate = Path(output[-1])
-        if candidate.is_file():
-            return candidate
-
-    # The COM call may have succeeded while the echoed path came back mangled;
-    # fall back to the conventional location before reporting a failure.
-    profile = os.environ.get("USERPROFILE")
-    if profile:
-        fallback = Path(profile) / "Desktop" / SHORTCUT_NAME
-        if fallback.is_file():
-            return fallback
-    return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -211,12 +167,12 @@ def main(argv: list[str] | None = None) -> int:
         "--target",
         type=Path,
         default=None,
-        help="安装目录；默认 %%LOCALAPPDATA%%\\Programs\\ReimbursementManager",
+        help="安装目录；默认 %%LOCALAPPDATA%%\\Programs\\BaoGo，兼容原安装目录",
     )
     parser.add_argument(
         "--skip-build",
         action="store_true",
-        help="跳过 PyInstaller，直接部署已有的 dist/ReimbursementManager",
+        help="跳过 PyInstaller，直接部署已有的 dist/BaoGo",
     )
     parser.add_argument(
         "--no-shortcut",
@@ -229,6 +185,8 @@ def main(argv: list[str] | None = None) -> int:
     version = read_version()
 
     try:
+        if os.environ.get("BAOGO_TRIAL_BUILD") == "1":
+            raise DeployError("试用版不能部署为正式版。")
         if args.skip_build:
             print("[1/4] 跳过构建，使用现有 dist/ 产物")
             verify_directory(SOURCE_DIRECTORY, label="dist 构建产物")
@@ -241,12 +199,12 @@ def main(argv: list[str] | None = None) -> int:
 
         shortcut = None
         if not args.no_shortcut:
-            print("[4/4] 正在更新桌面快捷方式")
+            print("[4/4] 正在创建 BaoGo 桌面快捷方式")
             shortcut = create_shortcut(target)
     except subprocess.CalledProcessError as error:
         print(f"\n构建失败（退出码 {error.returncode}），未改动现有安装。")
         return 1
-    except DeployError as error:
+    except (DeployError, OSError) as error:
         print(f"\n部署失败：{error}")
         return 1
 

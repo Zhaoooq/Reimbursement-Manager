@@ -368,3 +368,20 @@ def test_extract_replaces_a_stale_staging_directory(tmp_path: Path) -> None:
 
     assert program_directory == staging
     assert not (staging / "leftover.txt").exists()
+
+
+def test_new_client_prefers_baogo_and_rejects_trial(tmp_path: Path) -> None:
+    legacy = {"name": "ReimbursementManager-0.3.2-win64.zip"}
+    primary = {"name": "BaoGo-0.3.2-win64.zip"}
+    trial = {"name": "BaoGo-Trial-0.3.2-win64.zip"}
+    assert select_asset([trial, legacy, primary], "0.3.2") == primary
+    assert select_asset([trial], "0.3.2") is None
+    page = f"{RELEASES_URL}/tag/v0.3.3"
+    archive = _zip_bytes(("BaoGo-0.3.3-win64/BaoGo.exe", b"MZ"))
+    opener = _FakeOpener(_http_error(429), _FakeResponse(b"", page),
+                         hashlib.sha256(archive).hexdigest().encode(), archive)
+    service = UpdateService(opener=opener)
+    info = service.check_for_update("0.3.2")
+    assert info and info.asset_name == "BaoGo-0.3.3-win64.zip"
+    path = service.download(info, tmp_path / info.asset_name)
+    assert (service.extract(path, tmp_path / "stage") / "BaoGo.exe").is_file()

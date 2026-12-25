@@ -32,6 +32,9 @@ from reimbursement_manager.config.paths import (
     AppPaths,
     LocalAppDataUnavailableError,
 )
+from reimbursement_manager.config.portable import (
+    BUNDLED_ICON, EXECUTABLE_NAME, LEGACY_EXECUTABLE, program_executable,
+)
 from reimbursement_manager.utils.filesystem import remove_directory
 from reimbursement_manager.utils.logging import configure_logging
 
@@ -39,9 +42,6 @@ from reimbursement_manager.utils.logging import configure_logging
 logger = logging.getLogger(__name__)
 
 UPDATE_FLAG = "--apply-update"
-EXECUTABLE_NAME = "ReimbursementManager.exe"
-BUNDLED_ICON = Path("_internal/reimbursement_manager/ui/resources/icons/app.ico")
-REQUIRED_ENTRIES = (EXECUTABLE_NAME, "_internal")
 DEFAULT_WAIT_TIMEOUT_SECONDS = 180.0
 UPDATE_RESULT_FILE_NAME = "update-result.json"
 
@@ -106,7 +106,9 @@ def _wait_by_polling(pid: int, timeout: float) -> bool:
 
 
 def _require_program_directory(directory: Path) -> None:
-    missing = [entry for entry in REQUIRED_ENTRIES if not (directory / entry).exists()]
+    missing = [] if program_executable(directory).is_file() else [EXECUTABLE_NAME]
+    if not (directory / "_internal").is_dir():
+        missing.append("_internal")
     if missing:
         raise UpdateApplyError(
             f"{directory} 不是完整程序目录，缺少：{', '.join(missing)}"
@@ -127,6 +129,26 @@ def _rename_program_directory(source: Path, destination: Path) -> None:
             time.sleep(0.2 * (attempt + 1))
 
 
+def prepare_entry_points(staging: Path, target: Path) -> None:
+    """Normalize a legacy download and retain old paths only for existing installs."""
+    primary = staging / EXECUTABLE_NAME
+    alias = staging / LEGACY_EXECUTABLE
+    if not primary.exists():
+        alias.rename(primary)
+    if (target / LEGACY_EXECUTABLE).is_file():
+        # A separate copy permits a hidden attribute without hiding BaoGo.exe.
+        # build_entry forwards normal launches to the canonical process.
+        shutil.copy2(primary, alias)
+        if sys.platform == "win32":
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            if not kernel.SetFileAttributesW(str(alias), 0x02):  # FILE_ATTRIBUTE_HIDDEN
+                raise ctypes.WinError(ctypes.get_last_error())
+    icon = staging / BUNDLED_ICON
+    old_icon = BUNDLED_ICON.with_name("app.ico")
+    if icon.is_file() and (target / old_icon).is_file():
+        shutil.copy2(icon, staging / old_icon)
+
+
 def replace_installation(source: Path, target: Path) -> None:
     """Replace ``target`` with ``source``, restoring the old build on failure."""
     _require_program_directory(source)
@@ -140,19 +162,21 @@ def replace_installation(source: Path, target: Path) -> None:
         raise UpdateApplyError(f"无法清理临时目录：{staging}")
 
     print(f"        正在准备新版本：{staging}")
-    shutil.copytree(source, staging)
-    _require_program_directory(staging)
-
     moved_existing = False
     try:
+        shutil.copytree(source, staging)
+        prepare_entry_points(staging, target)
+        _require_program_directory(staging)
         if target.exists():
             _rename_program_directory(target, backup)
             moved_existing = True
         _rename_program_directory(staging, target)
-    except Exception:
+    except (OSError, UpdateApplyError) as error:
         if moved_existing and backup.exists() and not target.exists():
             _rename_program_directory(backup, target)
-        raise
+        if isinstance(error, UpdateApplyError):
+            raise
+        raise UpdateApplyError("更新文件无法复制或替换，请检查磁盘空间和目录权限。") from error
     finally:
         remove_directory(staging)
 
@@ -162,7 +186,7 @@ def replace_installation(source: Path, target: Path) -> None:
 
 def launch_application(target: Path) -> None:
     """Start the freshly installed executable."""
-    executable = target / EXECUTABLE_NAME
+    executable = program_executable(target)
     if not executable.is_file():
         raise UpdateApplyError("更新后没有找到主程序。")
     try:

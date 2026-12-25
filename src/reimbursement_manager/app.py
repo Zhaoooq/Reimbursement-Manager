@@ -163,7 +163,7 @@ def _run_window(
 
     services = WorkbenchService(database, settings)
     _install_chinese_translations(application)
-    application.setWindowIcon(QIcon(str(icon_directory() / "app.ico")))
+    application.setWindowIcon(QIcon(str(icon_directory() / "BaoGo.ico")))
     install_trace(application)
     application.setFont(QFont("Microsoft YaHei UI", 9))
     update_context = None if trial else build_update_context(settings, frozen=frozen)

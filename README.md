@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/assets/app-icon.png" alt="豹销 BaoGo" width="96" />
 
-  <h1>豹销 BaoGo v0.3.1</h1>
+  <h1>豹销 BaoGo</h1>
 
   <p><strong>在一个窗口里找出缺少的材料、核对原件、导出报销包。</strong></p>
   <p>Windows 10 / 11 · 64 位便携版 · 本地 SQLite · 无需注册</p>
@@ -21,6 +21,16 @@
 </div>
 
 ## 安装与升级
+
+### 本地候选版 v0.3.2
+
+上方下载链接指向公开的 v0.3.1。**v0.3.2 仅供本地验证，尚未发布。** 主包为 `BaoGo-0.3.2-win64.zip`，完整解压后打开 `BaoGo-0.3.2-win64\BaoGo.exe`，保留同级 `_internal`。该入口使用正式版数据库、归档、配置和单实例锁。测试请用独立 Windows 账户或隔离环境，避免连接日常数据。
+
+- 旧客户端自动更新需要独立的旧名兼容包。候选版没有推送，当前无法在旧版中在线获取它。原位升级会保留安装目录名称以及已有的旧入口，原快捷方式仍可启动 BaoGo。手动解压到其他目录时，旧快捷方式仍指向原目录。
+- 要使用新图标，在新版「设置与备份 → 关于豹销」选择「创建 BaoGo 桌面快捷方式」。程序只新增 `BaoGo.lnk`，不覆盖已有同名文件。如同名文件已存在，请先核对并手动重命名。旧固定项若仍显示旧图，可手动重新固定新版。也可手动将快捷方式图标设为程序下的 `_internal\reimbursement_manager\ui\resources\icons\BaoGo.ico`。
+- 启用「显示隐藏的项目」时，原位升级目录里可能看到旧名兼容入口。日常请使用 `BaoGo.exe`。
+
+### 公开版 v0.3.1
 
 **首次使用**　将 ZIP 完整解压到一个较短的新目录，保留 `_internal` 文件夹，双击 **`ReimbursementManager.exe`**。无需安装 Python。再次双击会唤回已打开的窗口。
 
@@ -54,7 +64,7 @@ v0.3.1 Windows x64 的 SHA-256 为 `85a6cca0461b183184621073a6d2dd203a09da944cdf
 | 位置 | 常用操作 |
 | --- | --- |
 | 左栏 · 批次 | 点击「报销批次」旁的「+」新建批次，或选择「全部物品」查看所有批次。 |
-| 中栏 · 物品 | 展开「数据概览」查看金额。切到「待补齐」查看缺项和待拼接的凭证。按 **Ctrl+F** 搜索物品、商家、订单号或批次。 |
+| 中栏 · 物品 | 展开「数据概览」查看金额。切到「待补齐」查看缺项和待拼接的凭证。按 **Ctrl+F** 搜索物品、商家、订单号或批次。候选版也支持按进度筛选。 |
 | 右栏 · 材料 | 核对单价、数量和模板，拖入材料，点击缩略图放大。通过附件菜单打开原件、定位文件夹或移除附件。 |
 
 ### 录入物品和发票
@@ -72,9 +82,11 @@ v0.3.1 Windows x64 的 SHA-256 为 `85a6cca0461b183184621073a6d2dd203a09da944cdf
 
 ### 查看批次状态
 
-物品旁的绿勾表示材料齐备。非空批次中所有物品都未提交且全部亮绿勾时，标题显示 **「待提交」**。缺件、待拼图或入库单选择待定时，标题显示「收集中」。数据概览的「未提交」金额包括这两类批次。若在程序外移动了附件，可按 **F5** 重新核对。
+绿勾和左栏分数表示材料齐备情况。非空批次全部未提交时，所有物品都亮绿勾才显示 **「待提交」**。存在缺件、待拼图或入库选择待定时显示「收集中」。程序外移动附件后，可按 **F5** 重新核对。
 
-实际提交后，点击标题旁的下拉菜单，选择「整批标记已提交」。补齐材料不会自动提交，移除附件也不会撤回已提交或已报销的状态。
+**v0.3.2 候选版按每件物品的实际进度对账。** 在「全部物品」搜索框输入「未提交」「已提交」「已报销」或「已归档」可核对对应小计。「未提交」包含收集中和待提交的物品。概览始终显示全局金额，归档金额单列，每笔只计一次。搜索或切换「待补齐」只改变可见明细和小计。
+
+批次标题反映整批进度。部分提交、部分报销或部分归档时，明细逐件显示状态。请在对应物品的「…」菜单逐项标记。只有整批进度一致时才能整批推进。补齐材料不会自动提交，移除附件也不会撤回已提交或已报销记录。
 
 ### 导出报销材料
 
@@ -95,7 +107,7 @@ v0.3.1 Windows x64 的 SHA-256 为 `85a6cca0461b183184621073a6d2dd203a09da944cdf
 
 **完整备份**　点击「设置与备份 → 备份数据库」，保存生成的 `.db` 和 `_info.json`。另行复制整个附件归档目录，保留其内部结构。恢复数据库会先校验备份并创建安全副本，再替换当前数据库。附件需单独还原，完成后重启程序。
 
-**独立试用版**　`BaoGo.exe` 使用 `%LOCALAPPDATA%\BaoGo-Trial\ReimbursementManager\`，禁用在线更新。正式版不会自动导入试用记录。需要保留试用材料时，请单独备份试用数据库和附件。详见[试用版说明](docs/baogo-trial.md)。
+**独立试用版**　`BaoGo-Trial.exe`（历史试用版名为 `BaoGo.exe`）使用 `%LOCALAPPDATA%\BaoGo-Trial\ReimbursementManager\`，禁用在线更新。正式版不会自动导入试用记录。需要保留试用材料时，请单独备份试用数据库和附件。详见[试用版说明](docs/baogo-trial.md)。
 
 ### 附件如何保存
 
@@ -199,34 +211,41 @@ Remove-Item Env:BAOGO_TRIAL_BUILD -ErrorAction SilentlyContinue
 python scripts/build_windows.py
 ```
 
-2. 从 `dist/ReimbursementManager/` 生成版本化 Portable 目录并执行完整性与隐私内容校验：
+2. 从 `dist/BaoGo/` 生成版本目录和校验文件。脚本检查正式入口、必需资源、迁移文件和隐私内容，拒绝覆盖现有同版本输出。
 
 ```powershell
 python scripts/create_release.py
 ```
 
-输出目录格式为：
-
 ```text
 release/
-└─ ReimbursementManager-0.3.1-win64/
+├─ BaoGo-0.3.2-win64/
+│  ├─ BaoGo.exe
+│  ├─ README.txt
+│  └─ _internal/
+├─ BaoGo-0.3.2-win64.zip
+├─ BaoGo-0.3.2-win64.zip.sha256
+├─ ReimbursementManager-0.3.2-win64.zip
+└─ ReimbursementManager-0.3.2-win64.zip.sha256
 ```
 
-发布目录内保留运行所需的 Alembic 迁移脚本。正式包不附带本地数据库、日志、备份或报销附件。
+只有 `BaoGo-<版本>-win64.zip` 是面向用户的主包。`ReimbursementManager-<版本>-win64.zip` 仅供 v0.3.1 及以前的客户端自动更新。它使用同一正式程序和资源，按旧客户端要求提供旧文件名。新更新器在替换目录前恢复主程序名，仅在原安装有旧入口时保留隐藏的兼容副本，双击旧快捷方式转到 `BaoGo.exe`。
 
-发布到 GitHub Releases 时，将版本目录打包为 `ReimbursementManager-<版本>-win64.zip`，并附上同名的 `.zip.sha256` 文件（内容为 ZIP 的 64 位十六进制 SHA-256 值）。客户端默认查询 [GitHub 最新正式版](https://github.com/Zhaoooq/Reimbursement-Manager/releases/latest)。当 API 返回 HTTP 403 或 429 时，客户端尝试从正式发布页获取版本并读取 `.zip.sha256` 校验文件。
+将来正式发布时，需同时提供两包及各自的 `.zip.sha256`（64 位十六进制 SHA-256）。旧版会直接查询 [GitHub 最新正式版](https://github.com/Zhaoooq/Reimbursement-Manager/releases/latest)，可跨版本更新。API 限流回退时旧客户端按旧文件名取校验文件，新客户端按 BaoGo 文件名获取。试用包不作为更新资产。
+
+如更新品牌图形，在已安装项目开发依赖的环境执行 `python scripts/build_icon.py`，从标题栏矢量图生成 11 档 Windows 图标及 README 图标。
 
 ### 开发者本机部署
 
 以下命令会替换目标程序目录。请先退出正在运行的正式版，再按需要选择一条命令。
 
 ```powershell
-python scripts/deploy_local.py               # 构建 → 部署到默认目录 → 重建桌面快捷方式
-python scripts/deploy_local.py --skip-build  # 跳过构建，部署现有 dist/ReimbursementManager
-python scripts/deploy_local.py --target D:\Apps\ReimbursementManager --no-shortcut
+python scripts/deploy_local.py               # 构建 → 部署到默认目录 → 创建桌面快捷方式
+python scripts/deploy_local.py --skip-build  # 跳过构建，部署现有 dist/BaoGo
+python scripts/deploy_local.py --target D:\Apps\BaoGo --no-shortcut
 ```
 
-也可直接双击 `scripts/deploy_local.cmd`（优先使用 `.venv\Scripts\python.exe`）。默认安装目录为 `%LOCALAPPDATA%\Programs\ReimbursementManager`，并在桌面创建 `报销归档.lnk` 快捷方式；部署过程只替换程序目录，不影响 `%LOCALAPPDATA%\ReimbursementManager` 中的用户数据。
+也可直接双击 `scripts/deploy_local.cmd`（优先使用 `.venv\Scripts\python.exe`）。新安装默认使用 `%LOCALAPPDATA%\Programs\BaoGo`，已有旧版时沿用原程序目录。桌面快捷方式为 `BaoGo.lnk`，不会覆盖已有同名文件。用户数据保留在 `%LOCALAPPDATA%\ReimbursementManager`。
 
 ## 项目结构
 

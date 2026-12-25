@@ -22,7 +22,7 @@ from reimbursement_manager.ui.workbench.chrome import Colors, FontSize
 from reimbursement_manager.ui.workbench.commands import Commands
 from reimbursement_manager.ui.workbench.editor import Editor, button, label, money
 from reimbursement_manager.ui.workbench.library import ALL, PENDING, Library
-from reimbursement_manager.ui.workbench.listing import item_status, style
+from reimbursement_manager.ui.workbench.listing import item_status, matches_search, style
 from reimbursement_manager.ui.workbench.materials import Materials
 from reimbursement_manager.ui.workbench.media import ProofView
 from reimbursement_manager.ui.workbench.settings_dialog import (
@@ -304,7 +304,10 @@ class Workbench(QMainWindow):
         row = self.services.row(item)
         previous = self.rows[item.id]
         self.rows[item.id] = row
-        if (previous.missing, previous.final_missing) != (row.missing, row.final_missing):
+        if (previous.missing != row.missing or previous.final_missing != row.final_missing
+                or previous.item.status != item.status or previous.item.batch_id != item.batch_id
+                or previous.item.total_amount_cents != item.total_amount_cents
+                or item_status(previous) != item_status(row)):
             self.render_rows()
         self.pages.setCurrentWidget(self.scroll)
         self.editor.bind(item, item.batch_id, item.batch.name + "   ·   " + item_status(row), self.templates)
@@ -398,7 +401,7 @@ class Workbench(QMainWindow):
         self.rebuild()
 
     def begin(self, invoice: Path | None = None) -> None:
-        if self.scope <= 0 or (not self.busy and not self.flush()):
+        if not self.lib.can_create or (not self.busy and not self.flush()):
             return
         self.collapse()
         self.current_id = None
@@ -444,8 +447,7 @@ class Workbench(QMainWindow):
         self.rows[item_id] = row
         if self.current_id == item_id and self.lib.search.text():
             query = self.lib.search.text().strip().casefold()
-            if not any(query in (text or "").casefold() for text in (
-                    item.name, item.merchant, item.order_number, item.batch.name)):
+            if not matches_search(row, item.batch.name, query):
                 self._set_search("")
         self.render_rows()
         if self.current_id == item_id:

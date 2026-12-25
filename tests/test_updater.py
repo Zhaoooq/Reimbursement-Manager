@@ -175,6 +175,10 @@ def test_local_deploy_shortcut_prefers_bundled_ico(
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(sys, "path", sys.path.copy())
     deploy = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "deploy_local.py"))
+    if not bundled:
+        assert deploy["create_shortcut"](target) is None
+        run.assert_not_called()
+        return
     assert deploy["create_shortcut"](target) == shortcut
     script = base64.b64decode(run.call_args.args[0][-1]).decode("utf-16-le")
     exe = target / updater.EXECUTABLE_NAME
@@ -263,3 +267,52 @@ def test_consume_update_result_ignores_a_corrupt_marker(
 
     assert consume_update_result() is None
     assert not result_path.exists()
+
+
+def test_legacy_update_and_followup_preserve_old_shortcuts(tmp_path: Path) -> None:
+    old = updater.LEGACY_EXECUTABLE
+    primary = updater.EXECUTABLE_NAME
+    target = _make_program(tmp_path / "target", marker="0.3.1")
+    bridge = _make_program(tmp_path / "bridge", marker="0.3.2")
+    future = _make_program(tmp_path / "future", marker="future")
+    for root in (target, bridge, future):
+        icon = root / updater.BUNDLED_ICON
+        icon.parent.mkdir(parents=True)
+        icon.write_bytes(b"brand")
+    (target / updater.BUNDLED_ICON).rename(target / updater.BUNDLED_ICON.with_name("app.ico"))
+    for root in (target, bridge):
+        (root / primary).rename(root / old)
+    assert updater.program_executable(target) == target / old
+    for package, marker in ((bridge, "0.3.2"), (future, "future")):
+        updater.replace_installation(package, target)
+        assert (target / old).read_text() == (target / primary).read_text() == marker
+        assert updater.program_executable(target) == target / primary
+        assert (target / updater.BUNDLED_ICON.with_name("app.ico")).read_bytes() == b"brand"
+        if sys.platform == "win32":
+            assert (target / old).stat().st_file_attributes & 2
+            assert not (target / primary).stat().st_file_attributes & 2
+    assert not (future / old).exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Shell")
+def test_new_link_never_overwrites_existing_shortcuts(tmp_path: Path) -> None:
+    from reimbursement_manager.services.desktop_integration_service import (
+        DesktopIntegrationError, create_baogo_shortcut,
+    )
+
+    target = _make_program(tmp_path / "BaoGo 的 '样本'", marker="0.3.2")
+    icon = target / updater.BUNDLED_ICON
+    icon.parent.mkdir(parents=True)
+    icon.write_bytes(b"test")
+    desktop = tmp_path / "desktop"
+    desktop.mkdir()
+    old = desktop / "ReimbursementManager.exe - 快捷方式.lnk"
+    old.write_bytes(b"keep")
+    link = create_baogo_shortcut(target, desktop=desktop)
+    assert link == desktop / "BaoGo.lnk"
+    initial = link.read_bytes()
+    assert "BaoGo.ico".encode("utf-16-le") in initial
+    with pytest.raises(DesktopIntegrationError, match="已有"):
+        create_baogo_shortcut(target, desktop=desktop)
+    assert old.read_bytes() == b"keep" and link.read_bytes() == initial
+    assert set(desktop.iterdir()) == {link, old}

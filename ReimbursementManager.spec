@@ -25,10 +25,12 @@ datas = [
         str(SOURCE_ROOT / "reimbursement_manager" / "ui" / "resources"),
         "reimbursement_manager/ui/resources",
     ),
-    (
-        str(SOURCE_ROOT / "reimbursement_manager" / "database" / "migrations"),
-        "reimbursement_manager/database/migrations",
-    ),
+    # A checkout used for tests can contain .pyc files embedding the local path.
+    *[
+        (str(path), str(path.parent.relative_to(SOURCE_ROOT)))
+        for path in (SOURCE_ROOT / "reimbursement_manager/database/migrations").rglob("*")
+        if path.is_file() and path.suffix in {".py", ".mako"} and "__pycache__" not in path.parts
+    ],
 ]
 
 # Some Windows Python distributions patch ``ssl.py`` to distrust specific roots
@@ -41,8 +43,7 @@ if _rejected_ca_bundle.is_file():
 
 trial = os.environ.get("BAOGO_TRIAL_BUILD") == "1"
 entry = "trial_entry.py" if trial else "build_entry.py"
-# Keep the production updater's existing executable and release layout.
-app_name = "BaoGo" if trial else "ReimbursementManager"
+app_name = "BaoGo-Trial" if trial else "BaoGo"
 version_info = None
 if os.name == "nt":
     from PyInstaller.utils.win32.versioninfo import (
@@ -56,8 +57,8 @@ if os.name == "nt":
         ffi=FixedFileInfo(filevers=parts, prodvers=parts),
         kids=[
             StringFileInfo([StringTable("080404B0", [
-                StringStruct("FileDescription", "BaoGo"),
-                StringStruct("ProductName", "BaoGo"),
+                StringStruct("FileDescription", app_name),
+                StringStruct("ProductName", app_name),
                 StringStruct("InternalName", app_name),
                 StringStruct("OriginalFilename", f"{app_name}.exe"),
                 StringStruct("FileVersion", version),
@@ -87,7 +88,7 @@ exe = EXE(
     exclude_binaries=True,
     name=app_name,
     version=version_info,
-    icon=str(SOURCE_ROOT / "reimbursement_manager" / "ui" / "resources" / "icons" / "app.ico"),
+    icon=str(SOURCE_ROOT / "reimbursement_manager" / "ui" / "resources" / "icons" / "BaoGo.ico"),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
