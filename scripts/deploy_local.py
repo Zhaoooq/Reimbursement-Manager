@@ -32,6 +32,7 @@ SHORTCUT_NAME = "报销归档.lnk"
 # Reuse the retrying directory removal that the in-app updater relies on; both
 # paths fight the same transient Windows file locks.
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
+from reimbursement_manager.updater import BUNDLED_ICON
 from reimbursement_manager.utils.filesystem import remove_directory
 
 # Files whose absence means the build is incomplete or corrupted.
@@ -147,6 +148,9 @@ def deploy(source: Path, target: Path) -> None:
 def create_shortcut(target: Path) -> Path | None:
     """Create or overwrite the desktop shortcut that points at ``target``."""
     executable = target / EXECUTABLE_NAME
+    # Avoid reusing a cached EXE icon when deploying over the same location.
+    icon = target / BUNDLED_ICON
+    icon_source = icon if icon.is_file() else executable
     script = f"""
 $ErrorActionPreference = 'Stop'
 # The Chinese desktop name must survive the pipe back to Python as UTF-8.
@@ -155,9 +159,9 @@ $desktop = [Environment]::GetFolderPath('Desktop')
 $shortcutPath = Join-Path $desktop '{SHORTCUT_NAME}'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
-$shortcut.TargetPath = '{executable}'
-$shortcut.WorkingDirectory = '{target}'
-$shortcut.IconLocation = '{executable},0'
+$shortcut.TargetPath = '{str(executable).replace("'", "''")}'
+$shortcut.WorkingDirectory = '{str(target).replace("'", "''")}'
+$shortcut.IconLocation = '{str(icon_source).replace("'", "''")},0'
 $shortcut.Description = '报销归档'
 $shortcut.Save()
 Write-Output $shortcutPath

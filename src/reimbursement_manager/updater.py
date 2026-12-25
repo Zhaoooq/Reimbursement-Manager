@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 UPDATE_FLAG = "--apply-update"
 EXECUTABLE_NAME = "ReimbursementManager.exe"
+BUNDLED_ICON = Path("_internal/reimbursement_manager/ui/resources/icons/app.ico")
 REQUIRED_ENTRIES = (EXECUTABLE_NAME, "_internal")
 DEFAULT_WAIT_TIMEOUT_SECONDS = 180.0
 UPDATE_RESULT_FILE_NAME = "update-result.json"
@@ -112,6 +113,20 @@ def _require_program_directory(directory: Path) -> None:
         )
 
 
+def _rename_program_directory(source: Path, destination: Path) -> None:
+    """Windows can briefly lock either directory during an in-place update."""
+    for attempt in range(5):
+        try:
+            source.rename(destination)
+            return
+        except PermissionError as error:
+            if attempt == 4:
+                raise UpdateApplyError(
+                    "安装目录仍被占用，更新已取消。请关闭程序后重试。"
+                ) from error
+            time.sleep(0.2 * (attempt + 1))
+
+
 def replace_installation(source: Path, target: Path) -> None:
     """Replace ``target`` with ``source``, restoring the old build on failure."""
     _require_program_directory(source)
@@ -131,17 +146,12 @@ def replace_installation(source: Path, target: Path) -> None:
     moved_existing = False
     try:
         if target.exists():
-            try:
-                target.rename(backup)
-            except PermissionError as error:
-                raise UpdateApplyError(
-                    "安装目录仍被占用，更新已取消。请关闭程序后重试。"
-                ) from error
+            _rename_program_directory(target, backup)
             moved_existing = True
-        staging.rename(target)
+        _rename_program_directory(staging, target)
     except Exception:
         if moved_existing and backup.exists() and not target.exists():
-            backup.rename(target)
+            _rename_program_directory(backup, target)
         raise
     finally:
         remove_directory(staging)
@@ -163,6 +173,23 @@ def launch_application(target: Path) -> None:
         )
     except OSError as error:
         raise UpdateApplyError(f"无法启动更新后的程序：{error}") from error
+
+
+def _notify_icon_change(target: Path) -> None:
+    """A directory swap keeps the same Shell paths. Invalidate only those items."""
+    if sys.platform != "win32":
+        return
+    try:
+        notify = ctypes.WinDLL("shell32").SHChangeNotify
+        notify.argtypes = (ctypes.c_long, ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_void_p)
+        notify.restype = None
+        # SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT. Do not reset
+        # system associations, rewrite shortcuts or block on Explorer.
+        for path in (target / EXECUTABLE_NAME, target / BUNDLED_ICON):
+            if path.is_file():
+                notify(0x00002000, 0x0005 | 0x2000, str(path.absolute()), None)
+    except (OSError, AttributeError, ctypes.ArgumentError):
+        logger.warning("Could not notify Windows of the new icon for %s", target, exc_info=True)
 
 
 def cleanup_update_workspace(updates_directory: Path) -> None:
@@ -254,6 +281,7 @@ def apply_update(
         raise UpdateApplyError("旧版本进程没有按时退出，更新已取消。")
 
     replace_installation(source, target)
+    _notify_icon_change(target)
     write_result(
         UpdateResult(
             success=True,

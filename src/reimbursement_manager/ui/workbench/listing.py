@@ -19,6 +19,7 @@ from reimbursement_manager.ui.workbench.chrome import Colors, NIGHT
 from reimbursement_manager.ui.workbench.editor import money
 
 STATUS = {"collecting": "收集中", "submitted": "已提交", "reimbursed": "已报销", "archived": "已归档"}
+READY_LABEL = "待提交"
 
 
 def style(c: Colors) -> str:
@@ -405,7 +406,7 @@ def style(c: Colors) -> str:
         color:{c.navy};
         border:1px solid {c.line};
     }}
-    QPushButton#statusPill[status="reimbursed"] {{
+    QPushButton#statusPill[status="ready"], QPushButton#statusPill[status="reimbursed"] {{
         background:{c.cool};
         color:{c.good_ink};
         border:1px solid {c.good_border};
@@ -553,6 +554,17 @@ def warehouse_pending(row: Row) -> bool:
     return not has_required_wh
 
 
+def shows_checkmark(row: Row) -> bool:
+    """Include the unresolved receipt reminder without making it an export requirement."""
+    return not row.missing and not row.final_missing and not warehouse_pending(row)
+
+
+def item_status(row: Row) -> str:
+    if row.item.status == ReimbursementStatus.COLLECTING and shows_checkmark(row):
+        return READY_LABEL
+    return STATUS[row.item.status]
+
+
 def _row_pills(row: Row) -> list[tuple[str, bool]]:
     """Return [(text, is_amber), ...] for exception pills only; empty when ready."""
     pills: list[tuple[str, bool]] = []
@@ -647,7 +659,7 @@ class RowPainter(QStyledItemDelegate):
             p.drawRoundedRect(card, 9.0, 9.0)
 
         pills = _row_pills(row)
-        is_ready = not row.missing and not row.final_missing and not warehouse_pending(row)
+        is_ready = shows_checkmark(row)
 
         # Left 18x18 status circle icon
         cx = card.left() + 16.0 + 9.0
@@ -728,7 +740,7 @@ class RowPainter(QStyledItemDelegate):
             p.setPen(QColor(c.ink))
             p.drawText(QRect(content_left, int(card.top()) + 7, title_width, 20 + extra), align,
                        tfm.elidedText(title, Qt.TextElideMode.ElideRight, title_width))
-            subtitle = f"{self.cross_batch[item.batch_id]} · {STATUS[item.status]}"
+            subtitle = f"{self.cross_batch[item.batch_id]} · {item_status(row)}"
             p.setFont(pf)
             p.setPen(QColor(c.muted))
             p.drawText(QRect(content_left, int(card.top()) + 30 + extra, right - content_left, eh), align,

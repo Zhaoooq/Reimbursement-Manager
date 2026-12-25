@@ -22,7 +22,7 @@ from reimbursement_manager.ui.workbench.chrome import Colors, FontSize
 from reimbursement_manager.ui.workbench.commands import Commands
 from reimbursement_manager.ui.workbench.editor import Editor, button, label, money
 from reimbursement_manager.ui.workbench.library import ALL, PENDING, Library
-from reimbursement_manager.ui.workbench.listing import STATUS, style
+from reimbursement_manager.ui.workbench.listing import item_status, style
 from reimbursement_manager.ui.workbench.materials import Materials
 from reimbursement_manager.ui.workbench.media import ProofView
 from reimbursement_manager.ui.workbench.settings_dialog import (
@@ -302,9 +302,12 @@ class Workbench(QMainWindow):
             return
         item = self.services.items.get_item(self.current_id)
         row = self.services.row(item)
+        previous = self.rows[item.id]
         self.rows[item.id] = row
+        if (previous.missing, previous.final_missing) != (row.missing, row.final_missing):
+            self.render_rows()
         self.pages.setCurrentWidget(self.scroll)
-        self.editor.bind(item, item.batch_id, item.batch.name + "   ·   " + STATUS[item.status], self.templates)
+        self.editor.bind(item, item.batch_id, item.batch.name + "   ·   " + item_status(row), self.templates)
         self.materials.show()
         self.materials.bind(item, row)
         self.scroll.verticalScrollBar().setValue(0)
@@ -343,7 +346,7 @@ class Workbench(QMainWindow):
             self.creating = False
             self.current_id = item.id
             self.refresh_item(item.id)
-            self.editor.bind(item, item.batch_id, item.batch.name + "   ·   " + STATUS[item.status], self.templates)
+            self.editor.bind(item, item.batch_id, item.batch.name + "   ·   " + item_status(self.rows[item.id]), self.templates)
             self.editor.status.setText("已保存")
             if self.invoice_queue:
                 self.begin(self.invoice_queue.pop(0))
@@ -597,7 +600,7 @@ class Workbench(QMainWindow):
             row = self.services.row(item)
             self.rows[item.id] = row
             self.editor.bind(
-                item, item.batch_id, item.batch.name + "   ·   " + STATUS[item.status], self.templates
+                item, item.batch_id, item.batch.name + "   ·   " + item_status(row), self.templates
             )
             self.materials.show()
             self.materials.bind(item, row)

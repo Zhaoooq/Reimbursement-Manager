@@ -548,6 +548,7 @@ def test_batch_status_menu_and_independent_preflight(window: Workbench) -> None:
             menus.append([(action.text(), action.isEnabled()) for action in menu.actions()])
             menu.close()
 
+    assert w.lib.options.text() == "收集中 ▾"
     QTimer.singleShot(0, inspect_menu)
     w.lib.options.click()
     assert menus.pop() == [("删除空批次", True)]
@@ -572,9 +573,90 @@ def test_batch_status_menu_and_independent_preflight(window: Workbench) -> None:
     ):
         w.services.workflow.advance_batch(w.scope, status, allow_unready_submission=True)
         w.reload(w.scope)
+        assert w.lib.options.property("status") == status.value
         QTimer.singleShot(0, inspect_menu)
         w.lib.options.click()
         assert menus.pop() == [expected]
+
+
+def test_batch_ready_is_display_only_and_uses_unfiltered_rows(
+    window: Workbench, proofs: dict[int, dict[str, Path]], tmp_path: Path,
+) -> None:
+    w, lib, s = window, window.lib, window.services
+    first, second = proofs
+    bid = w.scope
+    lib.search.setText("数据采集")
+    assert lib.list.count() == 1 and lib.sum.text() == "¥159.00"
+    assert lib.options.text() == "收集中 ▾"
+    lib.search.clear()
+    w.choose(second)
+    invoice = types(w)["invoice"]
+    w.attach(second, invoice, [proofs[second]["invoice"]])
+    assert lib.options.text() == "待提交 ▾" and lib.options.property("status") == "ready"
+    assert "待提交 · 2/2 齐备" in lib.batches.currentItem().toolTip()
+    assert "待提交" in lib.list.currentItem().toolTip()
+    assert lib.can_create and lib.sum.text() == "¥177.00"
+    overview = lib.overview.values[ReimbursementStatus.COLLECTING]
+    assert overview.text() == "¥177.00"
+    assert "未提交" in overview.toolTip() and "1 个待提交" in overview.accessibleName()
+    assert s.export.preflight(bid) == ()
+    s.export_batch(bid, tmp_path / "export", zipped=False, force=False)
+    batch = s.batches.list_batches()[0]
+    assert batch.status == ReimbursementStatus.COLLECTING and batch.submitted_at is None
+    assert all(i.status == ReimbursementStatus.COLLECTING for i in s.items.list_items_by_batch(bid))
+
+    w.undo()
+    assert lib.options.text() == "收集中 ▾" and len(s.export.preflight(bid)) == 1
+    w.attach(second, invoice, [proofs[second]["invoice"]])
+    assert lib.options.text() == "待提交 ▾"
+    menus: list[list[str]] = []
+
+    def close_menu() -> None:
+        menu = QApplication.activePopupWidget()
+        if isinstance(menu, QMenu):
+            menus.append([a.text() for a in menu.actions()])
+            menu.close()
+
+    QTimer.singleShot(0, close_menu)
+    lib.options.click()
+    assert menus == [["整批标记已提交"]]
+    s.workflow.advance_item(first)
+    w.reload(bid)
+    assert lib.options.text() == "收集中 ▾" and "待提交" not in overview.toolTip()
+    assert lib.sum.text() == "¥177.00"
+
+
+def test_batch_ready_respects_receipt_reminder_merge_and_explicit_progress(
+    window: Workbench, tmp_path: Path,
+) -> None:
+    w, s = window, window.services
+    bid = w.scope
+    key = create(w, "开发板", "201.00")
+    kinds = types(w)
+    for code, color in zip(("physical_photo", "invoice", "order_screenshot", "payment_screenshot"),
+                           ("red", "green", "yellow", "blue"), strict=True):
+        w.attach(key, kinds[code], [png(tmp_path, color)])
+    assert not s.export.preflight(bid)  # A reminder never makes a receipt mandatory.
+    assert w.lib.options.text() == "收集中 ▾" and "入库待定" in w.lib.list.currentItem().toolTip()
+    w.editor.reminder_no.click()
+    assert w.lib.options.text() == "待提交 ▾"
+    w.attach(key, kinds["payment_screenshot"], [png(tmp_path, "cyan")])
+    assert not w.rows[key].missing and w.rows[key].final_missing
+    assert w.lib.options.text() == "收集中 ▾" and s.export.preflight(bid)
+    w.undo()
+    assert w.lib.options.text() == "待提交 ▾"
+    s.workflow.advance_batch(bid, ReimbursementStatus.SUBMITTED)
+    w.reload(bid)
+    assert w.lib.options.text() == "已提交 ▾"
+    attachment = next(a for a in s.attachments.list_attachments(key)
+                      if a.material_type_id == kinds["invoice"])
+    s.storage.resolve_relative_path(attachment.relative_path).unlink()
+    w.check_files()
+    assert w.rows[key].missing and w.lib.options.text() == "已提交 ▾"
+    s.workflow.advance_batch(bid, ReimbursementStatus.REIMBURSED)
+    w.reload(bid)
+    assert w.lib.options.text() == "已报销 ▾"
+    assert w.lib.overview.values[ReimbursementStatus.REIMBURSED].text() == "¥201.00"
 
 
 def test_font_controls_keep_draft_and_restore_on_restart(window: Workbench, tmp_path: Path) -> None:

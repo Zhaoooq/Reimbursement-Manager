@@ -1,15 +1,15 @@
 <div align="center">
   <img src="docs/assets/app-icon.png" alt="豹销 BaoGo" width="96" />
 
-  <h1>豹销 BaoGo v0.3.0</h1>
+  <h1>豹销 BaoGo v0.3.1</h1>
 
   <p><strong>在一个窗口里找出缺少的材料、核对原件、导出报销包。</strong></p>
   <p>Windows 10 / 11 · 64 位便携版 · 本地 SQLite · 无需注册</p>
 
   <p>
-    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/download/v0.3.0/ReimbursementManager-0.3.0-win64.zip"><strong>下载 v0.3.0 正式版 ZIP（54.8 MB）</strong></a> ·
-    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/download/v0.3.0/ReimbursementManager-0.3.0-win64.zip.sha256">SHA-256 校验文件</a> ·
-    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/tag/v0.3.0">发布说明</a>
+    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/download/v0.3.1/ReimbursementManager-0.3.1-win64.zip"><strong>下载 v0.3.1 正式版 ZIP（54.7 MB）</strong></a> ·
+    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/download/v0.3.1/ReimbursementManager-0.3.1-win64.zip.sha256">SHA-256 校验文件</a> ·
+    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/tag/v0.3.1">发布说明</a>
   </p>
   <p>
     <a href="#安装与升级">安装与升级</a> ·
@@ -24,15 +24,17 @@
 
 **首次使用**　将 ZIP 完整解压到一个较短的新目录，保留 `_internal` 文件夹，双击 **`ReimbursementManager.exe`**。无需安装 Python。再次双击会唤回已打开的窗口。
 
-**从 v0.2.9 升级**
+**从 v0.3.0 或 v0.2.9 升级**
 
 1. 先在旧版「设置」中备份数据库，再单独复制附件归档目录。**数据库备份不含发票、照片和截图。** 如果启动时已弹出更新提醒，可以先选「稍后」完成备份。
-2. 联网启动旧版会自动检查更新，也可以在「设置 → 应用更新」中点击「检查更新」。看到「新版本 v0.3.0」后点击「立即更新」。
-3. 客户端下载并校验安装包，替换程序文件后自动重启。点击右上角齿轮，在「设置与备份 → 关于豹销」中确认版本为 v0.3.0。原有批次、物品、凭证、附件和配置继续使用。
+2. 联网启动旧版会自动检查更新。手动检查时，v0.3.0 点击右上角齿轮，在「设置与备份 → 关于豹销」中点击「检查更新」。v0.2.9 在「设置 → 应用更新」中检查。看到「新版本 v0.3.1」后点击「立即更新」。
+3. 客户端下载并校验安装包，替换程序文件后自动重启。在「设置与备份 → 关于豹销」中确认版本为 v0.3.1。原位升级保留原目录名，继续使用原有批次、物品、凭证、附件和配置。
 
 v0.2.8 也可在设置中检查更新。较早版本的数据库会在启动时自动迁移。若旧物品未匹配到模板，可在编辑区选择「本项模板」并保存。
 
 **手动升级**　若访问 GitHub 超时或 Windows 提示路径过长，请退出旧程序，下载上方正式版 ZIP，完整解压到较短的新目录再启动。程序目录与数据目录相互独立，请勿把票据或备份放进程序目录。
+
+**图标仍显示旧版**　更新后程序会通知 Windows 刷新图标。若桌面快捷方式仍显示旧图，右键打开「属性 → 更改图标 → 浏览」，选择主程序目录下的 `_internal\reimbursement_manager\ui\resources\icons\app.ico` 并应用。保留原来的「目标」。如果任务栏之前固定过旧版，重新打开后仍显示旧图，可手动取消旧固定项，再将更新后的快捷方式固定到任务栏。
 
 <details>
 <summary>在 PowerShell 中校验下载的 ZIP</summary>
@@ -40,10 +42,10 @@ v0.2.8 也可在设置中检查更新。较早版本的数据库会在启动时�
 在 ZIP 所在文件夹打开 PowerShell，运行以下命令。结果应与上方校验文件一致，字母大小写不影响比对。
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath ".\ReimbursementManager-0.3.0-win64.zip").Hash
+(Get-FileHash -Algorithm SHA256 -LiteralPath ".\ReimbursementManager-0.3.1-win64.zip").Hash
 ```
 
-v0.3.0 Windows x64 的 SHA-256 为 `8b3c018e8856fddc83eadd9043e14a52f94599d302b27bb63d6167bc2d1f9976`。如果不一致，请勿运行该文件，重新从[正式发布页](https://github.com/Zhaoooq/Reimbursement-Manager/releases/tag/v0.3.0)下载。
+v0.3.1 Windows x64 的 SHA-256 为 `85a6cca0461b183184621073a6d2dd203a09da944cdfe4cbecff8decd4d54e2c`。如果不一致，请勿运行该文件，重新从[正式发布页](https://github.com/Zhaoooq/Reimbursement-Manager/releases/tag/v0.3.1)下载。
 
 </details>
 
@@ -67,6 +69,12 @@ v0.3.0 Windows x64 的 SHA-256 为 `8b3c018e8856fddc83eadd9043e14a52f94599d302b2
 当订单和支付截图都是必需材料，且各有一张有效 JPG 或 PNG 时，上传后可自动生成支付凭证。
 
 多张截图时，在右栏「支付凭证」旁点击 **「+ 分组」**。合并付款可选「合为一组」，分次付款可选「按顺序配对」或手动添加分组。调整分组和顺序时，拼接预览实时更新。核对左侧订单、右侧支付后生成凭证。原图变更或缺失时，请重新核对。
+
+### 查看批次状态
+
+物品旁的绿勾表示材料齐备。非空批次中所有物品都未提交且全部亮绿勾时，标题显示 **「待提交」**。缺件、待拼图或入库单选择待定时，标题显示「收集中」。数据概览的「未提交」金额包括这两类批次。若在程序外移动了附件，可按 **F5** 重新核对。
+
+实际提交后，点击标题旁的下拉菜单，选择「整批标记已提交」。补齐材料不会自动提交，移除附件也不会撤回已提交或已报销的状态。
 
 ### 导出报销材料
 
@@ -201,7 +209,7 @@ python scripts/create_release.py
 
 ```text
 release/
-└─ ReimbursementManager-0.3.0-win64/
+└─ ReimbursementManager-0.3.1-win64/
 ```
 
 发布目录内保留运行所需的 Alembic 迁移脚本。正式包不附带本地数据库、日志、备份或报销附件。

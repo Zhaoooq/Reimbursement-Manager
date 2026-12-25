@@ -19,7 +19,9 @@ from reimbursement_manager.ui.workbench.chrome import (
 )
 from reimbursement_manager.ui.workbench.editor import button, label, money
 from reimbursement_manager.ui.workbench.home import HomeButton, HomeFilters, OverviewStrip
-from reimbursement_manager.ui.workbench.listing import STATUS, ItemList, warehouse_pending
+from reimbursement_manager.ui.workbench.listing import (
+    READY_LABEL, STATUS, ItemList, item_status, shows_checkmark, warehouse_pending,
+)
 from reimbursement_manager.ui.workbench.settings_dialog import SECTION_SETTINGS
 from reimbursement_manager.ui.workbench.title_bar import TitleBar
 
@@ -309,9 +311,11 @@ class Library(QObject):
         elif chosen is manual_action:
             self.create_requested.emit()
 
-    def _update_status_pill(self, status: ReimbursementStatus) -> None:
-        self.options.setText(f"{STATUS[status]} ▾")
-        self.options.setProperty("status", status.value)
+    def _update_status_pill(self, status: ReimbursementStatus, ready: bool) -> None:
+        text = READY_LABEL if ready else STATUS[status]
+        self.options.setText(f"{text} ▾")
+        self.options.setProperty("status", "ready" if ready else status.value)
+        self.options.setToolTip("材料已齐备，点击可整批标记已提交" if ready else "点击切换批次状态或管理批次")
         self.options.style().unpolish(self.options)
         self.options.style().polish(self.options)
 
@@ -340,17 +344,25 @@ class Library(QObject):
         by_status: Counter[ReimbursementStatus] = Counter()
         for batch in batches.values():
             by_status[batch.status] += amounts[batch.id]
-        self.overview.set_totals(Counter(b.status for b in batches.values()), by_status)
-        ready = Counter(
-            row.item.batch_id for row in rows.values()
-            if not row.missing and not row.final_missing and not warehouse_pending(row)
-        )
+        # Count the whole batch before search/filtering. A per-item transition
+        # can leave the batch collecting but disable the whole-batch action.
+        ready = Counter(r.item.batch_id for r in rows.values() if shows_checkmark(r))
+        advanced = {r.item.batch_id for r in rows.values()
+                    if r.item.status != ReimbursementStatus.COLLECTING}
+        ready_batches = {
+            b.id for b in batches.values()
+            if b.status == ReimbursementStatus.COLLECTING and b.id not in advanced
+            and totals[b.id] > 0 and ready[b.id] == totals[b.id]
+        }
+        self.overview.set_totals(Counter(b.status for b in batches.values()), by_status,
+                                 ready_count=len(ready_batches))
         with QSignalBlocker(self.batches):
             self.batches.clear()
             for batch in reversed(list(batches.values())):
                 entry = QListWidgetItem(batch.name)
                 done, total = ready[batch.id], totals[batch.id]
-                entry.setToolTip(f"{batch.name} · {STATUS[batch.status]} · {done}/{total} 齐备"
+                status = READY_LABEL if batch.id in ready_batches else STATUS[batch.status]
+                entry.setToolTip(f"{batch.name} · {status} · {done}/{total} 齐备"
                                  f" · {money(amounts[batch.id])}")
                 entry.setData(Qt.ItemDataRole.AccessibleTextRole, entry.toolTip())
                 entry.setData(ROLE, batch.id)
@@ -364,7 +376,7 @@ class Library(QObject):
 
         self.options.setVisible(scope > 0)
         if scope > 0:
-            self._update_status_pill(batches[scope].status)
+            self._update_status_pill(batches[scope].status, scope in ready_batches)
         self.export_button.setVisible(scope > 0)
         self.add_button.setVisible(bool(batches))
         self._can_create = scope > 0 and batches[scope].status == ReimbursementStatus.COLLECTING
@@ -422,8 +434,10 @@ class Library(QObject):
                     readiness = "缺" + "、".join(row.missing)
                 elif row.final_missing:
                     readiness = "待拼图 · " + "、".join(row.final_missing)
+                elif warehouse_pending(row):
+                    readiness = "入库待定"
                 details = (f"{batches[item.batch_id].name}  /  {item.sequence_number:03d}  {item.name}\n"
-                           f"{readiness}   ·   {STATUS[item.status]}   ·   {money(item.total_amount_cents)}")
+                           f"{readiness}   ·   {item_status(row)}   ·   {money(item.total_amount_cents)}")
                 entry.setToolTip(details)
                 entry.setData(Qt.ItemDataRole.AccessibleTextRole, details)
                 self.list.addItem(entry)

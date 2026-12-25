@@ -13,6 +13,11 @@ from reimbursement_manager.ui.workbench.editor import label, money
 from reimbursement_manager.ui.workbench.listing import STATUS
 
 
+def _overview_label(status: Status) -> str:
+    # The original amount bucket includes collecting and ready batches alike.
+    return "未提交" if status == Status.COLLECTING else STATUS[status]
+
+
 class HomeButton(QPushButton):
     """Native mouse and Space activation, with Enter support outside dialogs."""
 
@@ -60,7 +65,7 @@ class OverviewStrip(QFrame):
             dot.setProperty("status", status.value)
             dot.setFixedSize(6, 6)
             heading.addWidget(dot)
-            heading.addWidget(label(STATUS[status], "metricHeading"))
+            heading.addWidget(label(_overview_label(status), "metricHeading"))
             heading.addStretch()
             cell.addLayout(heading)
             value = ElidedLabel("", "metricAmount")
@@ -73,11 +78,13 @@ class OverviewStrip(QFrame):
         self.archived.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         layout.addWidget(self.archived)
 
-    def set_totals(self, counts: Counter[Status], amounts: Counter[Status]) -> None:
+    def set_totals(self, counts: Counter[Status], amounts: Counter[Status], *, ready_count: int) -> None:
         for status, value in self.values.items():
             text = money(amounts[status])
             value.setText(text)
-            tip = f"{STATUS[status]} · {counts[status]} 个批次 · {text}"
+            tip = f"{_overview_label(status)} · {counts[status]} 个批次 · {text}"
+            if status == Status.COLLECTING and ready_count:
+                tip += f"（其中 {ready_count} 个待提交）"
             value.setAccessibleName(tip)
             value.setToolTip(tip)
         archived = counts[Status.ARCHIVED]
