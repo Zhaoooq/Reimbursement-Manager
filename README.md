@@ -7,9 +7,9 @@
   <p>Windows 10 / 11 · 64 位便携版 · 本地 SQLite · 无需注册</p>
 
   <p>
-    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/download/v0.3.1/ReimbursementManager-0.3.1-win64.zip"><strong>下载 v0.3.1 正式版 ZIP（54.7 MB）</strong></a> ·
-    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/download/v0.3.1/ReimbursementManager-0.3.1-win64.zip.sha256">SHA-256 校验文件</a> ·
-    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/tag/v0.3.1">发布说明</a>
+    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/download/v0.3.2/BaoGo-0.3.2-win64.zip"><strong>下载 BaoGo v0.3.2 正式版 ZIP（54.7 MB）</strong></a> ·
+    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/download/v0.3.2/BaoGo-0.3.2-win64.zip.sha256">SHA-256 校验文件</a> ·
+    <a href="https://github.com/Zhaoooq/Reimbursement-Manager/releases/tag/v0.3.2">发布说明</a>
   </p>
   <p>
     <a href="#安装与升级">安装与升级</a> ·
@@ -22,29 +22,23 @@
 
 ## 安装与升级
 
-### 本地候选版 v0.3.2
+### 首次使用
 
-上方下载链接指向公开的 v0.3.1。**v0.3.2 仅供本地验证，尚未发布。** 主包为 `BaoGo-0.3.2-win64.zip`，完整解压后打开 `BaoGo-0.3.2-win64\BaoGo.exe`，保留同级 `_internal`。该入口使用正式版数据库、归档、配置和单实例锁。测试请用独立 Windows 账户或隔离环境，避免连接日常数据。
+下载 [BaoGo-0.3.2-win64.zip](https://github.com/Zhaoooq/Reimbursement-Manager/releases/download/v0.3.2/BaoGo-0.3.2-win64.zip)，完整解压到较短的新目录，保留同级 `_internal` 文件夹，双击 **`BaoGo.exe`**。无需安装 Python。再次双击会唤回已打开的窗口。
 
-- 旧客户端自动更新需要独立的旧名兼容包。候选版没有推送，当前无法在旧版中在线获取它。原位升级会保留安装目录名称以及已有的旧入口，原快捷方式仍可启动 BaoGo。手动解压到其他目录时，旧快捷方式仍指向原目录。
-- 要使用新图标，在新版「设置与备份 → 关于豹销」选择「创建 BaoGo 桌面快捷方式」。程序只新增 `BaoGo.lnk`，不覆盖已有同名文件。如同名文件已存在，请先核对并手动重命名。旧固定项若仍显示旧图，可手动重新固定新版。也可手动将快捷方式图标设为程序下的 `_internal\reimbursement_manager\ui\resources\icons\BaoGo.ico`。
-- 启用「显示隐藏的项目」时，原位升级目录里可能看到旧名兼容入口。日常请使用 `BaoGo.exe`。
+发布页上的 `ReimbursementManager-0.3.2-win64.zip` **仅供旧客户端自动升级**。手动安装和升级都请使用 BaoGo 主包。
 
-### 公开版 v0.3.1
-
-**首次使用**　将 ZIP 完整解压到一个较短的新目录，保留 `_internal` 文件夹，双击 **`ReimbursementManager.exe`**。无需安装 Python。再次双击会唤回已打开的窗口。
-
-**从 v0.3.0 或 v0.2.9 升级**
+### 从旧版升级
 
 1. 先在旧版「设置」中备份数据库，再单独复制附件归档目录。**数据库备份不含发票、照片和截图。** 如果启动时已弹出更新提醒，可以先选「稍后」完成备份。
-2. 联网启动旧版会自动检查更新。手动检查时，v0.3.0 点击右上角齿轮，在「设置与备份 → 关于豹销」中点击「检查更新」。v0.2.9 在「设置 → 应用更新」中检查。看到「新版本 v0.3.1」后点击「立即更新」。
-3. 客户端下载并校验安装包，替换程序文件后自动重启。在「设置与备份 → 关于豹销」中确认版本为 v0.3.1。原位升级保留原目录名，继续使用原有批次、物品、凭证、附件和配置。
+2. 联网启动旧版，看到「新版本 v0.3.2」后点击「立即更新」。也可在 v0.3.1 或 v0.3.0 的「设置与备份 → 关于豹销」中点击「检查更新」。v0.2.9 的入口在「设置 → 应用更新」。
+3. 客户端下载并校验安装包，替换程序文件后自动重启。在「设置与备份 → 关于豹销」中确认版本为 v0.3.2。原位升级保留原目录名、批次、物品、凭证、附件和配置。旧入口会隐藏并转到 `BaoGo.exe`，原快捷方式仍可使用。
 
 v0.2.8 也可在设置中检查更新。较早版本的数据库会在启动时自动迁移。若旧物品未匹配到模板，可在编辑区选择「本项模板」并保存。
 
-**手动升级**　若访问 GitHub 超时或 Windows 提示路径过长，请退出旧程序，下载上方正式版 ZIP，完整解压到较短的新目录再启动。程序目录与数据目录相互独立，请勿把票据或备份放进程序目录。
+**手动升级**　若访问 GitHub 超时或 Windows 提示路径过长，请先退出旧程序，按上方「首次使用」步骤解压主包并运行 `BaoGo.exe`。旧快捷方式仍指向原目录。程序目录与数据目录相互独立，请勿把票据或备份放进程序目录。
 
-**图标仍显示旧版**　更新后程序会通知 Windows 刷新图标。若桌面快捷方式仍显示旧图，右键打开「属性 → 更改图标 → 浏览」，选择主程序目录下的 `_internal\reimbursement_manager\ui\resources\icons\app.ico` 并应用。保留原来的「目标」。如果任务栏之前固定过旧版，重新打开后仍显示旧图，可手动取消旧固定项，再将更新后的快捷方式固定到任务栏。
+**刷新旧图标**　在新版「设置与备份 → 关于豹销」选择「创建 BaoGo 桌面快捷方式」。程序只新增 `BaoGo.lnk`，已有同名文件请先核对并重命名。若任务栏仍显示旧图，请取消旧固定项，再从新快捷方式或 `BaoGo.exe` 重新固定。也可将快捷方式图标手动设为程序目录下的 `_internal\reimbursement_manager\ui\resources\icons\BaoGo.ico`。
 
 <details>
 <summary>在 PowerShell 中校验下载的 ZIP</summary>
@@ -52,10 +46,10 @@ v0.2.8 也可在设置中检查更新。较早版本的数据库会在启动时�
 在 ZIP 所在文件夹打开 PowerShell，运行以下命令。结果应与上方校验文件一致，字母大小写不影响比对。
 
 ```powershell
-(Get-FileHash -Algorithm SHA256 -LiteralPath ".\ReimbursementManager-0.3.1-win64.zip").Hash
+(Get-FileHash -Algorithm SHA256 -LiteralPath ".\BaoGo-0.3.2-win64.zip").Hash
 ```
 
-v0.3.1 Windows x64 的 SHA-256 为 `85a6cca0461b183184621073a6d2dd203a09da944cdfe4cbecff8decd4d54e2c`。如果不一致，请勿运行该文件，重新从[正式发布页](https://github.com/Zhaoooq/Reimbursement-Manager/releases/tag/v0.3.1)下载。
+v0.3.2 主包的 SHA-256 为 `ddb6fec1632087244f8da6263a7a7b7280a3bbcbd66f2ddab3f248198a65f3e7`。如果不一致，请勿运行该文件，重新从[正式发布页](https://github.com/Zhaoooq/Reimbursement-Manager/releases/tag/v0.3.2)下载。
 
 </details>
 
@@ -64,7 +58,7 @@ v0.3.1 Windows x64 的 SHA-256 为 `85a6cca0461b183184621073a6d2dd203a09da944cdf
 | 位置 | 常用操作 |
 | --- | --- |
 | 左栏 · 批次 | 点击「报销批次」旁的「+」新建批次，或选择「全部物品」查看所有批次。 |
-| 中栏 · 物品 | 展开「数据概览」查看金额。切到「待补齐」查看缺项和待拼接的凭证。按 **Ctrl+F** 搜索物品、商家、订单号或批次。候选版也支持按进度筛选。 |
+| 中栏 · 物品 | 展开「数据概览」查看金额。切到「待补齐」查看缺项和待拼接的凭证。按 **Ctrl+F** 搜索物品、商家、订单号、批次或报销进度。 |
 | 右栏 · 材料 | 核对单价、数量和模板，拖入材料，点击缩略图放大。通过附件菜单打开原件、定位文件夹或移除附件。 |
 
 ### 录入物品和发票
@@ -84,7 +78,7 @@ v0.3.1 Windows x64 的 SHA-256 为 `85a6cca0461b183184621073a6d2dd203a09da944cdf
 
 绿勾和左栏分数表示材料齐备情况。非空批次全部未提交时，所有物品都亮绿勾才显示 **「待提交」**。存在缺件、待拼图或入库选择待定时显示「收集中」。程序外移动附件后，可按 **F5** 重新核对。
 
-**v0.3.2 候选版按每件物品的实际进度对账。** 在「全部物品」搜索框输入「未提交」「已提交」「已报销」或「已归档」可核对对应小计。「未提交」包含收集中和待提交的物品。概览始终显示全局金额，归档金额单列，每笔只计一次。搜索或切换「待补齐」只改变可见明细和小计。
+**v0.3.2 修复了混合批次可能整批计入「未提交」的问题。** 数据概览按每件物品的实际进度汇总，已有记录无需重新标记。在「全部物品」搜索框输入「未提交」「已提交」「已报销」或「已归档」可核对对应小计。「未提交」包含收集中和待提交的物品。概览始终显示全局金额，归档金额单列，每笔只计一次。搜索或切换「待补齐」只改变可见明细和小计。
 
 批次标题反映整批进度。部分提交、部分报销或部分归档时，明细逐件显示状态。请在对应物品的「…」菜单逐项标记。只有整批进度一致时才能整批推进。补齐材料不会自动提交，移除附件也不会撤回已提交或已报销记录。
 
@@ -231,7 +225,7 @@ release/
 
 只有 `BaoGo-<版本>-win64.zip` 是面向用户的主包。`ReimbursementManager-<版本>-win64.zip` 仅供 v0.3.1 及以前的客户端自动更新。它使用同一正式程序和资源，按旧客户端要求提供旧文件名。新更新器在替换目录前恢复主程序名，仅在原安装有旧入口时保留隐藏的兼容副本，双击旧快捷方式转到 `BaoGo.exe`。
 
-将来正式发布时，需同时提供两包及各自的 `.zip.sha256`（64 位十六进制 SHA-256）。旧版会直接查询 [GitHub 最新正式版](https://github.com/Zhaoooq/Reimbursement-Manager/releases/latest)，可跨版本更新。API 限流回退时旧客户端按旧文件名取校验文件，新客户端按 BaoGo 文件名获取。试用包不作为更新资产。
+正式发布时需同时提供两包及各自的 `.zip.sha256`（64 位十六进制 SHA-256）。旧版会直接查询 [GitHub 最新正式版](https://github.com/Zhaoooq/Reimbursement-Manager/releases/latest)，可跨版本更新。API 限流回退时旧客户端按旧文件名取校验文件，新客户端按 BaoGo 文件名获取。试用包不作为更新资产。
 
 如更新品牌图形，在已安装项目开发依赖的环境执行 `python scripts/build_icon.py`，从标题栏矢量图生成 11 档 Windows 图标及 README 图标。
 
